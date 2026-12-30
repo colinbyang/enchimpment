@@ -34,12 +34,28 @@ test('shaky drawings are recognised nearly every time', () => {
     const random = makeRandom(7);
     const got: Record<string, number> = {};
     for (let i = 0; i < 400; i++) {
-      const r = recognize(scribble(outline(spell), random, 0.035, spell === 'shield' || spell === 'meteor' || spell === 'wall')) ?? 'nothing';
+      const r = recognize(scribble(outline(spell), random, 0.035, spell === 'shield' || spell === 'meteor' || spell === 'special')) ?? 'nothing';
       got[r] = (got[r] ?? 0) + 1;
     }
     if (process.env.SHOW) console.log(spell, got);
     assert.ok((got[spell] ?? 0) >= 376, `${spell}: ${JSON.stringify(got)}`);
   }
+});
+
+test('a star may also be drawn around its outside, and a square counts as a circle', () => {
+  const star = Array.from({ length: 11 }, (_, i) => ({ x: 0.5 + Math.sin((i * Math.PI) / 5) * (i % 2 ? 0.18 : 0.45), y: 0.5 - Math.cos((i * Math.PI) / 5) * (i % 2 ? 0.18 : 0.45) }));
+  const square = [[0.14, 0.14], [0.86, 0.14], [0.86, 0.86], [0.14, 0.86], [0.14, 0.14]].map(([x, y]) => ({ x, y }));
+  for (const [shape, spell] of [[star, 'special'], [square, 'shield']] as const) {
+    const random = makeRandom(11);
+    let right = 0;
+    for (let i = 0; i < 400; i++) if (recognize(scribble(shape, random, 0.03, true)) === spell) right++;
+    if (process.env.SHOW) console.log(spell, right);
+    assert.ok(right >= 360, `${spell}: ${right} of 400`);
+  }
+});
+
+test('a spiral is no longer a spell', () => {
+  assert.equal(recognize(Array.from({ length: 61 }, (_, i) => { const a = (i / 60) * Math.PI * 4.6; return { x: 0.5 + Math.sin(a) * (0.04 + (i / 60) * 0.4), y: 0.5 - Math.cos(a) * (0.04 + (i / 60) * 0.4) }; })), null);
 });
 
 test('a dot is not a spell', () => {

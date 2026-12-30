@@ -1,5 +1,6 @@
 // Sound effects: some are recordings, the rest is made in code.
 import type { SpellName } from '../engine/spells.ts';
+import type { Species } from '../engine/builds.ts';
 import { METEOR } from '../engine/brawl.ts';
 import { angels } from './angels.ts';
 import { recording, type Recording } from './recordings.ts';
@@ -108,6 +109,7 @@ export const sfx = {
   jetpack: () => play('launch', 0.42),
   /** The whole way down, louder up close. */
   dive: (near: number) => play('dive', 0.42 * near),
+  stomp: () => { boom(0, 0.7); hiss(1200, 200, 0.35, 0.02, 0.2); },
   crash: () => { boom(0, 1); boom(0.09, 0.6); hiss(3000, 300, 0.5, 0.03, 0.35); },
   dust: (near: number) => play('dust', 0.75 * near),
   /** Three gulps through a straw, the last bubbly bit, and a warm chord as everything heals. */
@@ -192,8 +194,22 @@ export function hello() {
   play('gnome', 0.6, 1, 0, 0.26);
 }
 
+/** What the star sounds like for each monkey. */
+export const signature: Record<Species, (near: number) => void> = {
+  /** A big grunt on the way up. The landing makes its own noise. */
+  gorilla: (near) => { tone(90, 210, 0.3, 'sawtooth', 0, 0.12 * near); tone(140, 420, 0.3, 'triangle', 0, 0.14 * near); hiss(400, 2200, 0.3, 0, 0.2 * near, 'bandpass'); },
+  /** A vine cracks like a whip, then reels in. */
+  orangutan: (near) => { hiss(900, 6500, 0.14, 0, 0.3 * near, 'bandpass'); hiss(5000, 1200, 0.08, 0.13, 0.35 * near); creak(0.35, 1.6 * near); tone(420, 150, 0.35, 'triangle', 0.15, 0.12 * near); },
+  /** Two slide whistles pass each other. */
+  chimp: (near) => { tone(300, 1300, 0.28, 'triangle', 0, 0.12 * near); tone(1300, 300, 0.28, 'triangle', 0, 0.12 * near); tone(900, 900, 0.12, 'sine', 0.3, 0.1 * near); },
+  /** Wind that keeps climbing. */
+  gibbon: (near) => { hiss(400, 5000, 0.6, 0, 0.25 * near, 'bandpass'); [392, 523, 659, 784].forEach((f, i) => tone(f, f * 1.03, 0.14, 'triangle', i * 0.07, 0.1 * near)); },
+  /** A burner being lit. */
+  capuchin: (near) => { hiss(300, 2600, 0.8, 0, 0.35 * near, 'bandpass'); tone(110, 330, 0.5, 'sawtooth', 0, 0.06 * near); for (let i = 0; i < 6; i++) hiss(4500, 1500, 0.04, 0.15 + i * 0.09, 0.16 * near); },
+};
+
 /** What each spell sounds like. `near` runs from 0 to 1; `size` is how big the caster is, with 1 for a chimp. */
-export const cry: Record<SpellName, (near: number, size: number) => void> = {
+export const cry: Record<Exclude<SpellName, 'special'>, (near: number, size: number) => void> = {
   /** Big monkeys shout lower. */
   comet: (near, size) => {
     play('fireball', 0.45 * near, 1 / size, 3400);
@@ -219,8 +235,6 @@ export const cry: Record<SpellName, (near: number, size: number) => void> = {
     hiss(7500, 3800, 0.6, 0.22, 0.06 * near, 'highpass');
   },
   wall: (near) => play('wall', 0.65 * near),
-  stretch: (near) => { creak(0.75, 2 * near); tone(190, 520, 0.75, 'triangle', 0, 0.07 * near); tone(560, 300, 0.16, 'triangle', 0.74, 0.12 * near); tone(300, 430, 0.12, 'triangle', 0.86, 0.06 * near); },
   /** The jetpack's dive, held back so that it ends as the rock lands. */
   meteor: (near) => play('dive', 0.42 * near, 1, 0, Math.max(0, METEOR.ticks / 60 - (recording('dive')?.duration ?? 0))),
-  hole: (near) => { tone(90, 45, 1.8, 'sine', 0, 0.16 * near); hiss(200, 900, 1.6, 0, 0.14 * near, 'bandpass'); },
 };

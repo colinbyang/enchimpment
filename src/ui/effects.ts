@@ -190,6 +190,16 @@ export class Effects {
   }
 
   /** A jetpack landing. */
+  /** Dust rolling outward as far as a ground pound reaches. */
+  stomp(at: THREE.Vector3, radius: number) {
+    this.shockwave(at, '#c9b8a4', radius * 2);
+    this.smoke(at, '#c9b8a4', 8, 0, 0.6);
+    for (let i = 0; i < 12; i++) {
+      const a = (i / 12) * Math.PI * 2;
+      this.smoke(new THREE.Vector3(at.x + Math.sin(a) * radius * 0.75, at.y, at.z + Math.cos(a) * radius * 0.75), i % 2 ? '#c9b8a4' : '#a8957f', 2, 60, 0.4);
+    }
+  }
+
   crash(at: THREE.Vector3) {
     this.shockwave(at, '#ffffff', 4.4);
     this.shockwave(at, '#ffcf33', 5.4, 80);
@@ -198,6 +208,19 @@ export class Effects {
     this.chunks(at, '#8a5a34', 10, 1.7);
     this.chunks(at, '#fff6e6', 8, 1.5);
     this.smoke(at, '#c9b8a4', 14, 0, 2.6);
+  }
+
+  /** A vine that whips out to someone and shrinks back with them. */
+  vine(from: THREE.Vector3, to: THREE.Vector3) {
+    const long = from.distanceTo(to);
+    for (let i = 0; i < 9; i++) {
+      const spot = (k: number) => from.clone().lerp(to, k / 9).setY(0.75 + Math.sin((k / 9) * Math.PI) * 0.35 + (k % 2) * 0.1);
+      const [a, b] = [spot(i), spot(i + 1)];
+      const piece = this.mesh('box', paint(i % 2 ? '#4f8a35' : '#7dc24a'));
+      piece.lookAt(b.clone().sub(a));
+      const middle = a.lerp(b, 0.5);
+      this.run(piece, 0, 420, (t) => { const left = 1 - t * t; piece.position.copy(from).setY(0.75).lerp(middle, left); piece.scale.set(0.1, 0.1, (long / 9) * 1.1 * left + 0.01); });
+    }
   }
 
   /** A jagged bolt between two points. */

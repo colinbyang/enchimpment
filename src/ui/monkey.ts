@@ -527,6 +527,11 @@ export class MonkeyModel {
       for (const i of [0, 1]) set(i, sides[i] * 0.16, p.jet === 'drop' ? body.tall + length * 0.9 : 0.35, p.jet === 'drop' ? 0.1 : -0.2);
       legs.forEach((l, i) => { l.rotation.x = 0.3 + sides[i] * Math.sin(time * 22) * 0.35; });
       grip = 50;
+    } else if (p.kind === 'pound') { // a little hop, knees bent and fists ready
+      trunk.rotation.x = 0.15;
+      for (const i of [0, 1]) set(i, sides[i] * 0.42, body.tall * 0.8, 0.3);
+      legs.forEach((l) => { l.rotation.x = -0.5; });
+      grip = 40;
     } else if (p.kind === 'ghost') {
       rig.position.y = Math.sin(time * 3) * 0.12;
       trunk.rotation.x = 0.25;
@@ -546,18 +551,16 @@ export class MonkeyModel {
       grip = 20;
     }
     if (p.big) big.forEach((b, i) => { big[i] = b * 1.3; });
-    if (p.stretched) big.forEach((b, i) => { big[i] = b * 1.35; });
     return { big, grip };
   }
 }
 
 export interface Pose {
   x: number; y: number; z: number; facing: number; speed: number;
-  kind: 'run' | 'slap' | 'dash' | 'stun' | 'dizzy' | 'slip' | 'swing' | 'kick' | 'jet' | 'ghost';
+  kind: 'run' | 'slap' | 'dash' | 'stun' | 'dizzy' | 'slip' | 'swing' | 'kick' | 'jet' | 'pound' | 'ghost';
   progress: number;  // of a slap, from 0 to 1
   arm: number;       // which arm slaps
   reach: number;
   side: number;      // while swinging: 1 if the tree is on the left hand side of the model, -1 if on the other
-  stretched: boolean;
   fast: boolean; jelly: boolean; big: boolean; mog: boolean; mogged: boolean; dazed: boolean; jet: 'up' | 'aim' | 'drop' | null; // powerups
 }

@@ -1,17 +1,26 @@
 // The spells, and how a drawn shape is recognised as one of them.
 
+import type { Species } from './builds.ts';
+
 export interface Spell { name: string; shape: string; does: string; mana: number; rest: number; color: string }
 /** `mana` is the price. Everyone has 100, and it comes back over time. `rest` is how many seconds before you can cast that one again. */
 export const SPELLS = {
   comet:   { name: 'Fireball',   shape: 'Line',      does: 'Flies the way you drew it',       mana: 18, rest: 2.5, color: '#ffa03a' },
   zap:     { name: 'Lightning',  shape: 'Zigzag',    does: 'Stuns the nearest foe in sight',  mana: 30, rest: 6, color: '#ffef5a' },
   meteor:  { name: 'Meteor',     shape: 'Triangle',  does: 'Smashes down on the nearest foe', mana: 40, rest: 8, color: '#ff5a3a' },
-  hole:    { name: 'Black Hole', shape: 'Spiral',    does: 'Drags foes in and hurts them',    mana: 45, rest: 10, color: '#c07aff' },
-  shield:  { name: 'Shield',     shape: 'Circle',    does: 'Blocks the next hit',             mana: 25, rest: 10, color: '#5fd4ff' },
-  wall:    { name: 'Stone Wall', shape: 'Square',    does: 'Instant cover in front of you',   mana: 20, rest: 7, color: '#c9c2b4' },
+  shield:  { name: 'Shield',     shape: 'Circle',    does: 'Blocks a hit, but fades fast',    mana: 25, rest: 10, color: '#5fd4ff' },
+  wall:    { name: 'Stone Wall', shape: 'V',         does: 'Instant cover in front of you',   mana: 20, rest: 7, color: '#c9c2b4' },
   heal:    { name: 'Heal',       shape: 'Arrow up',  does: 'Brings back some health',         mana: 45, rest: 14, color: '#ff6ad5' },
-  stretch: { name: 'Long Arms',  shape: 'V',         does: 'Longer, stronger arms for a bit', mana: 25, rest: 10, color: '#7dff8a' },
+  special: { name: 'Special',    shape: 'Star',      does: 'Every monkey has its own',        mana: 25, rest: 10, color: '#7dff8a' },
 } as const satisfies Record<string, Spell>;
+/** What the star does for each monkey. How strong they are is at the top of brawl.ts. */
+export const SPECIALS: Record<Species, { name: string; does: string }> = {
+  gorilla:   { name: 'Ground Pound', does: 'Hops and stomps, stunning everyone close by' },
+  orangutan: { name: 'Vine Yank',   does: 'Pulls in the nearest foe and tangles their feet' },
+  chimp:     { name: 'Switcheroo',  does: 'Swaps places with the nearest foe and stuns them' },
+  gibbon:    { name: 'Zoomies',     does: 'Run much faster for 5 seconds' },
+  capuchin:  { name: 'Fire Frenzy', does: 'For 6 seconds fireballs need no rest and cost half' },
+};
 export type SpellName = keyof typeof SPELLS;
 export const SPELL_LIST = Object.keys(SPELLS) as SpellName[];
 
@@ -68,6 +77,19 @@ function turns(p: Point[]): number[] {
 function area(loop: Point[]): number {
   return Math.abs(loop.reduce((sum, p, i) => { const q = loop[(i + 1) % loop.length]; return sum + p.x * q.y - q.x * p.y; }, 0)) / 2;
 }
+/** How often a loop comes in toward its middle and goes out again: never for a circle, three times for a triangle, five for a star. */
+function dips(loop: Point[]): number {
+  const middle = { x: loop.reduce((s, p) => s + p.x, 0) / loop.length, y: loop.reduce((s, p) => s + p.y, 0) / loop.length };
+  const far = loop.map((p) => Math.hypot(p.x - middle.x, p.y - middle.y));
+  const most = Math.max(...far);
+  let count = 0;
+  let out = false;
+  for (const f of [...far, ...far]) { // twice around, so it does not matter where the line starts
+    if (f > most * 0.74) out = true;
+    else if (f < most * 0.62 && out) { out = false; count++; }
+  }
+  return count / 2;
+}
 /** The area of the smallest box, at any angle, that the points fit in. */
 function tightestBox(points: Point[]): number {
   let best = Infinity;
@@ -98,18 +120,26 @@ export function recognize(raw: Point[]): SpellName | null {
 
   if (ends / total > 0.9) return 'comet';
 
+  // A star has at least four sharp points, all turning the same way. A zigzag's points take turns, a triangle only
+  // has three, and the inside of a spiral has much shorter sides than the outside.
+  const bent = corners(smooth, size * 0.11);
+  const points = turns(bent).filter((t) => Math.abs(t) > 1.7);
+  const sides = bent.slice(1).map((p, i) => Math.hypot(p.x - bent[i].x, p.y - bent[i].y)).slice(1, -1); // the first and last may be cut short
+  const turned = Math.abs(points.reduce((a, b) => a + b, 0));
+  if (points.length >= 3 && turned > 7 && ends / size < 0.65 && Math.min(...sides) > Math.max(...sides) * 0.45) return 'special';
+
   // Going round and round makes the turning pile up well past one full circle.
   const around = Math.abs(turns(resample(smooth, 32)).reduce((a, b) => a + b, 0));
-  if (around > Math.PI * 2 * 1.45) return 'hole';
+  if (around > Math.PI * 2 * 1.45) return null;
 
-  const bends = turns(corners(smooth, size * 0.11)).filter((t) => Math.abs(t) > 0.5);
+  const bends = turns(bent).filter((t) => Math.abs(t) > 0.5);
   const flips = bends.filter((t, i) => i > 0 && Math.sign(t) !== Math.sign(bends[i - 1])).length;
+  if (ends / size < 0.42 && dips(resample(raw, 96)) >= 4) return 'special'; // a star drawn around its outside
   if (flips >= 1 && ends / total > 0.12) return 'zap';
 
-  // A loop. How much of its tightest box does it fill? A triangle half, a circle about 79%, a square nearly all.
+  // A loop. How much of its tightest box does it fill? A triangle half, a circle about 79%.
   if (ends / size < 0.42 && around > Math.PI * 0.95) {
     const fill = area(path) / tightestBox(path);
-    if (fill > 0.865) return 'wall';
     if (fill > 0.64) return 'shield';
     return fill > 0.3 ? 'meteor' : null;
   }
@@ -117,7 +147,7 @@ export function recognize(raw: Point[]): SpellName | null {
     // One bend. Does it point up or down?
     const middle = (path[0].y + path[47].y) / 2;
     const tip = path.reduce((a, p) => (Math.abs(p.y - middle) > Math.abs(a - middle) ? p.y : a), middle);
-    return tip > middle ? 'stretch' : 'heal';
+    return tip > middle ? 'wall' : 'heal';
   }
   return null;
 }
@@ -127,15 +157,11 @@ export function outline(spell: SpellName): Point[] {
   const points = (list: number[][]) => list.map(([x, y]) => ({ x, y }));
   switch (spell) {
     case 'comet': return points([[0.12, 0.85], [0.88, 0.15]]);
-    case 'stretch': return points([[0.12, 0.15], [0.5, 0.88], [0.88, 0.15]]);
+    case 'wall': return points([[0.12, 0.15], [0.5, 0.88], [0.88, 0.15]]);
     case 'heal': return points([[0.12, 0.85], [0.5, 0.12], [0.88, 0.85]]);
-    case 'wall': return points([[0.14, 0.14], [0.86, 0.14], [0.86, 0.86], [0.14, 0.86], [0.14, 0.14]]);
+    case 'special': return Array.from({ length: 6 }, (_, i) => ({ x: 0.5 + Math.sin(i * Math.PI * 0.8 + Math.PI * 1.2) * 0.45, y: 0.53 - Math.cos(i * Math.PI * 0.8 + Math.PI * 1.2) * 0.45 }));
     case 'meteor': return points([[0.5, 0.12], [0.92, 0.85], [0.08, 0.85], [0.5, 0.12]]);
     case 'zap': return points([[0.2, 0.1], [0.8, 0.36], [0.2, 0.64], [0.8, 0.9]]);
     case 'shield': return Array.from({ length: 33 }, (_, i) => ({ x: 0.5 + Math.sin((i / 32) * Math.PI * 2) * 0.4, y: 0.5 - Math.cos((i / 32) * Math.PI * 2) * 0.4 }));
-    case 'hole': return Array.from({ length: 61 }, (_, i) => {
-      const a = (i / 60) * Math.PI * 4.6;
-      return { x: 0.5 + Math.sin(a) * (0.04 + (i / 60) * 0.4), y: 0.5 - Math.cos(a) * (0.04 + (i / 60) * 0.4) };
-    });
   }
 }

@@ -30,8 +30,20 @@ Every key and mouse button can be changed under Options on the start screen.
 
 ## Monkeys
 
-Gorilla: most health, short reach, slow. Orangutan: tough, heavy slaps. Chimp: all-round. Gibbon: longest arms, light. Capuchin: quick, and mana comes back fastest.
+Gorilla: slow with short arms, but one slap leaves you reeling, so do not let him get close. Orangutan: a trapper who outlasts you. His vine tangles your feet, and he gets health back for hurting you while you are stuck. Chimp: all-round. Gibbon: longest arms, slaps that send you flying, light. Capuchin: quick, and mana comes back fastest.
 All of their numbers are in `src/engine/builds.ts`.
+
+Drawing a star casts a monkey's own special:
+
+| Monkey | Special | What it does |
+|---|---|---|
+| Gorilla | Ground Pound | Hops and stomps the ground, stunning everyone close by for 2 seconds, or until they are hit |
+| Orangutan | Vine Yank | Pulls in the nearest foe and tangles their feet, so they walk at half speed |
+| Chimp | Switcheroo | Swaps places with the nearest foe and stuns them |
+| Gibbon | Zoomies | Runs much faster for 5 seconds |
+| Capuchin | Fire Frenzy | For 6 seconds fireballs need no rest and cost half |
+
+Slaps in a row stun less and push further each time, so no combo lasts forever. Being beaten up? Press dash right as a hit lands and you dash out of it, though the hit still hurts. Any spell you finish drawing also breaks you free, and nothing can hit you for a moment after. Only a ground pound holds you until it wears off or somebody hits you.
 
 ## Items and gnome huts
 
@@ -70,12 +82,11 @@ and then needs its own rest before you can cast it again (`rest` in `SPELLS`, in
 | Shape | Spell | How it is told apart |
 |---|---|---|
 | Line | Fireball | The ends are almost as far apart as the line is long |
-| Spiral | Black Hole | It turns through much more than one full circle |
 | Zigzag | Lightning | It bends one way, then the other |
 | Triangle | Meteor | It closes, and fills about half of its tightest box |
-| Circle | Shield | It closes, and fills about 79% of the box |
-| Square | Stone Wall | It closes, and fills nearly all of the box |
-| V | Long Arms | One bend, pointing down |
+| Circle | Shield | It closes, and fills more of the box than a triangle |
+| Star | Your monkey's special | It has at least four sharp points that turn the same way |
+| V | Stone Wall | One bend, pointing down |
 | Arrow up | Heal | One bend, pointing up |
 
 `tests/spells.test.ts` draws 400 shaky versions of each and checks that nearly all are read correctly.

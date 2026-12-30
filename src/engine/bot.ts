@@ -1,7 +1,7 @@
-import { BODY, IDLE, JET, atShop, MANA, TICKS, clear, fireRadius, nearestFoe, reachOf, solids, treeInReach, type BrawlState, type Fighter, type Input } from './brawl.ts';
+import { BODY, IDLE, JET, atShop, MANA, TICKS, clear, fireRadius, manaFor, nearestFoe, reachOf, solids, treeInReach, type BrawlState, type Fighter, type Input } from './brawl.ts';
 import { BUILDS } from './builds.ts';
 import { POCKET, POWER_LIST, SHOPS, canMake } from './shop.ts';
-import { SPELLS, type SpellName } from './spells.ts';
+import type { SpellName } from './spells.ts';
 import { pick, type Random } from './rng.ts';
 
 /** Plays one fighter. It holds a little memory, so make a new one for each duel. */
@@ -45,10 +45,12 @@ export class Bot {
     if (me.jet) return { ...IDLE, x: dx / Math.max(0.8, gap), z: dz / Math.max(0.8, gap), hit: gap < 1 && me.jetAt < JET.aim && random() < 0.07 };
     if (me.swing >= 0) return { ...IDLE, swing: this.hanging-- > 0 };
 
+    if (me.stun > 0 && me.hitAt === state.tick && random() < 0.2) return { ...IDLE, x: -dx / gap, z: -dz / gap, dash: true }; // sometimes its timing is perfect
+
     const sees = clear(state, me, foe);
     const low = me.health < BUILDS[me.species].health * 0.35;
     const reach = reachOf(me);
-    const like = me.stretch > 0 || me.burger > 0 || me.mog > 0 ? 1 : foe.mog > 0 ? 5 : low ? 5.5 : Math.max(reach * 0.75 + BODY, this.brave);
+    const like = me.burger > 0 || me.mog > 0 ? 1 : foe.mog > 0 ? 5 : low ? 5.5 : Math.max(reach * 0.75 + BODY, this.brave);
     const want = gap > like ? 1 : gap < like * 0.6 ? -0.7 : 0.05;
     let x = (dx / gap) * want - (dz / gap) * 0.45 * this.circle;
     let z = (dz / gap) * want + (dx / gap) * 0.45 * this.circle;
@@ -63,7 +65,7 @@ export class Bot {
       z = (goal.z - me.z) / far;
     }
     const buy = hut && atShop(me) && random() < 0.05 ? pick(ready, random) : null;
-    // Stay off the edge and out of the fire, falling meteors and black holes.
+    // Stay off the edge and out of the fire and falling meteors.
     const away = (at: { x: number; z: number }, near: number, push: number) => {
       const far = Math.hypot(me.x - at.x, me.z - at.z) || 0.01;
       if (far < near) { x += ((me.x - at.x) / far) * push; z += ((me.z - at.z) / far) * push; }
@@ -72,7 +74,6 @@ export class Bot {
     x -= (me.x / out) * danger; z -= (me.z / out) * danger;
     for (const m of state.meteors) if (m.owner !== me.id && m.left < 40) away(m, 1.9, 1.8);
     for (const c of state.coconuts) if (c.left < 25) away(c, 1.1, 1);
-    for (const h of state.holes) if (h.owner !== me.id) away(h, 3.2, 1.6);
     // Walk around solid things: slide along their side instead of into them.
     for (const s of solids(state)) {
       const [sx, sz] = [s.x - me.x, s.z - me.z];
@@ -100,9 +101,9 @@ export class Bot {
     }
 
     let spell: SpellName | null = null;
-    if (me.stun === 0 && me.burger === 0 && this.muse-- <= 0) {
+    if (me.daze === 0 && !me.stomped && me.burger === 0 && this.muse-- <= 0) {
       const wish = this.choose(state, me, gap, sees, low);
-      if (wish && me.mana >= SPELLS[wish].mana && me.cool[wish] === 0) {
+      if (wish && me.mana >= manaFor(me, wish) && me.cool[wish] === 0) {
         spell = wish;
         this.muse = (1.1 + random() * 1.9) * TICKS; // about as long as a person needs to draw
       } else this.muse = 25;
@@ -124,12 +125,14 @@ export class Bot {
 
   private choose(state: BrawlState, me: Fighter, gap: number, sees: boolean, low: boolean): SpellName | null {
     const { random } = this;
+    if (me.stun > 0) return pick(['shield', 'zap', 'comet', 'special'], random); // anything to get away
+    if (me.frenzy > 0 && sees) return 'comet';
     if (low && me.healing === 0 && random() < 0.6) return 'heal';
     if (low && me.shield === 0 && random() < 0.5) return 'shield';
     if (me.mana < 45 && random() < 0.5) return null; // save up
-    if (gap < 2.2) return pick(['stretch', 'shield', 'zap', 'hole', 'comet'], random);
-    if (sees && gap < 6.3) return pick(['comet', 'comet', 'comet', 'zap', 'meteor', 'hole', me.mana > MANA * 0.8 ? 'wall' : 'comet'], random);
+    if (gap < 2.2) return pick([me.species === 'orangutan' ? 'zap' : 'special', 'shield', 'zap', 'comet'], random);
+    if (sees && gap < 6.3) return pick(['comet', 'comet', 'comet', 'zap', 'meteor', me.mana > MANA * 0.8 ? 'wall' : 'comet', me.species === 'gorilla' ? 'comet' : 'special'], random);
     if (sees) return 'comet';
-    return gap < 8.5 ? pick(['meteor', 'hole', 'shield'], random) : null; // they are behind a tree
+    return gap < 8.5 ? pick(['meteor', 'shield'], random) : null; // they are behind a tree
   }
 }

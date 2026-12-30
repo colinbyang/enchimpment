@@ -109,6 +109,7 @@ svg circle { fill: #fff; }
 .scroll .start button { min-height: 50px; color: #f3ead2; background: linear-gradient(#56747f 50%, #3f5b67 50%); border-color: #9db8c0; }
 .scroll .start button:hover { background: linear-gradient(#688a96 50%, #4d6d7a 50%); }
 .scroll .start .primary { font-size: 33px; }
+.scroll .picks .blurb { margin-top: -7px; flex: none; } .star { display: flex; gap: 10px; align-items: center; line-height: 1.1; } .star svg { width: 34px; height: 34px; flex: none; } .page .star b { color: var(--green); font-weight: 400; margin-right: 4px; }
 #page-friends { gap: 16px; }
 .join { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 12px; align-items: center; color: var(--ink); }
 .scroll .join input { text-transform: uppercase; letter-spacing: 4px; }
@@ -242,6 +243,7 @@ kbd { font: inherit; color: var(--gold); }
 .pop.small { font-size: 0.8rem; -webkit-text-stroke-width: 5px; }
 .pop.damage { font-size: 0.95rem; color: #ffd9f0; }
 .pop.damage.ow { color: #ff5a78; }
+.pop.heal { font-size: 0.95rem; color: #7dff8a; }
 .pop.big { font-size: min(1.9rem, 5.6vw); color: var(--gold); }
 @keyframes pop { 0% { transform: translate(-50%, -50%) rotate(var(--tilt)) scale(0.4); } 18% { transform: translate(-50%, -80%) rotate(var(--tilt)) scale(1.2); } 70% { transform: translate(-50%, -100%) rotate(var(--tilt)); opacity: 1; } 100% { transform: translate(-50%, -130%) rotate(var(--tilt)); opacity: 0; } }
 
@@ -286,10 +288,10 @@ kbd { font: inherit; color: var(--gold); }
   .player { padding: 2px 5px; border-left-width: 6px; column-gap: 2px; }
   .player b { overflow: hidden; }
   .player .points { font-size: 0.6rem; }
-  .book { left: 8px; right: 8px; top: auto; bottom: 98px; transform: none; padding: 4px; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 2px; }
+  .book { left: 8px; right: 8px; top: auto; bottom: 98px; transform: none; padding: 4px; grid-template-columns: repeat(4, auto); justify-content: space-between; gap: 2px; }
   .book p, .book small, .ball { display: none; }
   .book div { gap: 2px; padding: 0; font-size: 0.74em; white-space: nowrap; }
-  .book svg { width: 27px; height: 27px; flex: none; }
+  .book svg { width: 23px; height: 23px; flex: none; }
   .hint { bottom: 184px; font-size: 1.1rem; }
   .banner { font-size: 1.15rem; top: 194px; }
   .result { left: 10px; right: 10px; top: auto; bottom: 10px; transform: none; width: auto; max-height: 56dvh; gap: 8px; }

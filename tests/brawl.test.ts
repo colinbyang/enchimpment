@@ -1,8 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { COCONUT, DASH, FIRE, IDLE, METEOR, SWING, TICKS, TREES, WALL, WORLD, clear, fireRadius, roundPoints, startBrawl, step, type BrawlEvent, type BrawlState, type Fighter, type Input } from '../src/engine/brawl.ts';
+import { COCONUT, DASH, FIRE, IDLE, METEOR, POUND, SWING, TICKS, TREES, WALL, WORLD, clear, fireRadius, roundPoints, startBrawl, step, type BrawlEvent, type BrawlState, type Fighter, type Input } from '../src/engine/brawl.ts';
 import { BUILDS, type Species } from '../src/engine/builds.ts';
 import { SPELLS, type SpellName } from '../src/engine/spells.ts';
+import { Bot } from '../src/engine/bot.ts';
+import { makeRandom } from '../src/engine/rng.ts';
 
 const HIT: Input = { ...IDLE, hit: true };
 const RIGHT = Math.PI / 2;
@@ -147,16 +149,84 @@ test('shield blocks one hit and bounces the slapper', () => {
   assert.ok(state.fighters[0].x < OPEN.x - 0.3);
 });
 
-test('long arms, meteor, black hole and healing do their jobs', () => {
-  const longer = run(duel('gorilla', 'chimp', 1.7), [magic('stretch'), IDLE], 5).state;
-  assert.ok(has(run(longer, [HIT, IDLE], 50).events, 'hit'));
+test('meteor and healing do their jobs', () => {
   assert.ok(has(run(duel('chimp', 'chimp', 3), [magic('meteor'), IDLE], METEOR.ticks + 2).events, 'hit'));
   assert.ok(!has(run(duel('chimp', 'chimp', 3), [magic('meteor'), { ...IDLE, z: -1 }], METEOR.ticks + 2).events, 'hit'), 'you can run from a meteor');
-  assert.ok(lost(run(duel('chimp', 'chimp', 3), [magic('hole'), IDLE], 120).state.fighters[1]) > 8);
   const hurt = duel('chimp', 'chimp', 4);
   hurt.fighters[0].health = 40;
   const healed = run(hurt, [magic('heal'), IDLE], 100).state.fighters[0].health;
   assert.ok(Math.abs(healed - 60) < 0.01, `${healed}`);
+});
+
+test('casting breaks you free in the middle of a combo', () => {
+  const beaten = run(duel('gibbon', 'chimp', 1.1), [HIT, IDLE], 9).state;
+  assert.ok(beaten.fighters[1].stun > 5);
+  const { state, events } = run(beaten, [IDLE, magic('shield')], 1);
+  assert.ok(has(events, 'free') && state.fighters[1].stun === 0 && state.fighters[1].safe > 15 && state.fighters[1].shield > 0);
+  const again = run({ ...state, fighters: state.fighters.map((f) => ({ ...f, act: null })) }, [HIT, IDLE], 18);
+  assert.ok(has(again.events, 'dodge') && !has(again.events, 'hit'));
+  const poor = { ...beaten, fighters: beaten.fighters.map((f) => ({ ...f, mana: 1 })) };
+  assert.ok(run(poor, [IDLE, magic('shield')], 1).state.fighters[1].stun > 0, 'not without mana');
+});
+
+test('the star does something else for each monkey', () => {
+  const star = (who: Species, gap = 4, more: Partial<Fighter> = {}, ticks = 1) => run(duel(who, 'chimp', gap, more), [magic('special'), IDLE], ticks);
+  const pound = (gap: number) => run(duel('gorilla', 'chimp', gap), [magic('special'), IDLE], POUND.ticks);
+  const near = pound(2.4);
+  assert.ok(has(near.events, 'stomp') && near.state.fighters[1].stun > 110 && near.state.fighters[0].stun === 0 && near.state.fighters[0].y === 0);
+  assert.ok(!has(pound(3.4).events, 'hit'), 'out of range');
+  const tree = startBrawl(['gorilla', 'chimp']); // the chimp swings around the big tree and is right beside the gorilla as it lands
+  Object.assign(tree.fighters[0], { x: 2.6, z: 0 });
+  Object.assign(tree.fighters[1], { x: 0, z: 1.6, y: 1, swing: 0, swingAngle: 0, swingFar: 1.6, swingDir: 1, swingLeft: 99 });
+  const over = run(tree, [magic('special'), { ...IDLE, swing: true }], POUND.ticks);
+  const [g, c] = over.state.fighters;
+  assert.ok(Math.hypot(g.x - c.x, g.z - c.z) < POUND.radius && has(over.events, 'stomp') && !has(over.events, 'hit'), 'swinging monkeys are above it');
+  assert.ok(star('gibbon').state.fighters[0].zoom > 0);
+  const far = (ticks: number, first: Input) => run(duel('gibbon', 'chimp', 9), [{ ...first, x: 1 }, IDLE], ticks).state.fighters[0].x - OPEN.x;
+  assert.ok(far(40, magic('special')) > far(40, IDLE) * 1.3);
+
+  for (const heavy of ['capuchin', 'chimp', 'gorilla'] as const) for (const gap of [1.5, 3, 4.2]) {
+    const { fighters } = run(duel('orangutan', heavy, gap), [magic('special'), IDLE], 45).state;
+    const end = fighters[1].x - fighters[0].x;
+    assert.ok(end > 0.6 && end < 1.5, `${heavy} from ${gap} ends up at ${end}`);
+  }
+  assert.ok(!has(star('orangutan', 4, { shield: 100 }, 40).events, 'hit'), 'a shield stops the vine');
+
+  const swapped = star('chimp').state.fighters;
+  assert.ok(Math.abs(swapped[0].x - OPEN.x - 4) < 0.1 && Math.abs(swapped[1].x - OPEN.x) < 0.1 && swapped[1].stun > 30);
+  const alone = star('chimp', 12);
+  assert.ok(alone.events.some((e) => e.type === 'fizzle' && e.why === 'nobody') && alone.state.fighters[0].mana === 100);
+
+  const balls = (s: BrawlState) => { let n = 0; for (let i = 0; i < 5; i++) { const r = run(s, [magic('comet', -RIGHT), IDLE], 20); n += r.events.filter((e) => e.type === 'cast').length; s = r.state; } return n; };
+  assert.deepEqual([balls(star('capuchin').state), balls(duel('capuchin', 'chimp', 4))], [5, 1]);
+});
+
+/** Fighter 0 chases fighter 1, who only runs away, over an endless open field. How many slaps land before it gets away? */
+function chase(who: Species, prey: Species, first: Input = IDLE): number {
+  let s = duel(who, prey, first.spell ? 4 : 1);
+  s.fighters[1].health = 9999;
+  let [n, last] = [0, 0];
+  for (let t = 0; t < 900 && t - last < 100; t++) {
+    const [a, b] = s.fighters;
+    const middle = (a.x + b.x) / 2 + 4;
+    a.x -= middle; b.x -= middle; a.z = b.z = -1; s.items = [];
+    const r = step(s, [{ ...(t === 0 ? first : IDLE), x: 1, hit: b.stun < 20 && b.x - a.x < BUILDS[who].reach + 0.6 }, { ...IDLE, x: 1 }]);
+    s = r.state;
+    if (r.events.some((e) => e.type === 'hit' && e.cause === 'slap')) { n++; last = t; }
+  }
+  return n;
+}
+test('a gorilla is hard to shake off, but its combo ends', () => {
+  for (const prey of ['chimp', 'gibbon', 'capuchin'] as const) {
+    const n = chase('gorilla', prey);
+    assert.ok(n >= 2 && n <= 5, `${n} slaps on a ${prey}`);
+  }
+});
+
+test('an orangutan tangles whoever it pulls in, and heals by hurting them', () => {
+  assert.ok(chase('orangutan', 'chimp', magic('special')) > chase('orangutan', 'chimp'));
+  const slapped = (who: Species, tangled: number) => { const s = duel(who, 'chimp', 1.1, { tangled }); s.fighters[0].health = 50; return run(s, [HIT, IDLE], 40).state.fighters[0].health; };
+  assert.ok(slapped('orangutan', 200) > 55 && slapped('orangutan', 0) === 50 && slapped('chimp', 200) === 50);
 });
 
 test('spells cost mana, which comes back', () => {
@@ -190,4 +260,46 @@ test('ghosts drop peels that make monkeys slip', () => {
   const { state, events } = run(s, [HIT, { ...IDLE, x: 1 }, IDLE], 40);
   assert.ok(events.some((e) => e.type === 'slip' && e.id === 1 && e.owner === 0));
   assert.equal(state.fighters[0].stats.haunts, 1);
+});
+
+test('a ground pound gives the gorilla one sure hit, which ends the stun', () => {
+  for (const prey of ['gorilla', 'orangutan', 'chimp', 'gibbon', 'capuchin'] as const) for (const gap of [0.9, 1.8, 2.7]) {
+    let s = run(duel('gorilla', prey, gap), [magic('special'), IDLE], POUND.ticks).state;
+    assert.ok(s.fighters[1].stomped, `${prey} at ${gap}`);
+    let after = -1;
+    for (let t = 0; t < POUND.stun - 2 && after < 0; t++) {
+      const [a, b] = s.fighters;
+      const far = Math.hypot(b.x - a.x, b.z - a.z);
+      const r = step(s, [{ ...IDLE, x: (b.x - a.x) / far, z: (b.z - a.z) / far, hit: far < BUILDS.gorilla.reach + 0.3 }, magic('comet')]); // it tries to break free all along
+      s = r.state;
+      assert.ok(!has(r.events, 'free'));
+      if (r.events.some((e) => e.type === 'hit' && e.cause === 'slap')) after = s.fighters[1].stun;
+    }
+    assert.ok(after > 0 && after < 35 && !s.fighters[1].stomped, `${prey} at ${gap}: ${after}`);
+  }
+});
+
+test('a dash right as a hit lands gets you out of it, but hammering the button does not', () => {
+  const start = () => { const s = duel('gorilla', 'chimp', 1.1); s.fighters[1].rest = 60; return s; }; // the dash is not even ready
+  let [s, land] = [start(), 0];
+  while (s.fighters[1].stun === 0) { s = step(s, [HIT, IDLE]).state; land++; }
+  const press = (when: (t: number) => boolean, before = -999) => {
+    let s = start();
+    s.fighters[1].dashSeen = before;
+    const events: BrawlEvent[] = [];
+    for (let t = 1; t <= land + 25; t++) { const r = step(s, [t < 3 ? HIT : IDLE, { ...IDLE, dash: when(t) }]); s = r.state; events.push(...r.events); }
+    assert.ok(lost(s.fighters[1]) > 5, 'the hit always hurts');
+    return has(events, 'perfect') && s.fighters[1].stun === 0;
+  };
+  assert.ok(press((t) => t === land - 4) && press((t) => t === land) && press((t) => t === land + 10));
+  assert.ok(!press((t) => t === land - 9) && !press((t) => t === land + 15) && !press(() => false));
+  assert.ok([0, 2, 4, 6].every((k) => !press((t) => t % 8 === k, 0)), 'hammering'); // and it was already at it before
+  const stomp = run(duel('gorilla', 'chimp', 2), [magic('special'), IDLE], POUND.ticks).state;
+  assert.ok(!has(run(stomp, [IDLE, { ...IDLE, dash: true }], 5).events, 'perfect'), 'not out of a ground pound');
+});
+
+test('a bot whose only foe is up in the air just waits', () => {
+  const s = duel('chimp', 'gorilla', 4);
+  s.fighters[1].jet = 'aim';
+  assert.deepEqual(new Bot(0, makeRandom(1)).decide(s), IDLE);
 });

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { BODY, COCONUT, DASH, HOLE, JET, METEOR, MOG, TREES, WALL, WORLD, fireRadius, reachOf, type BrawlState, type Fighter } from '../engine/brawl.ts';
+import { BODY, COCONUT, DASH, JET, METEOR, MOG, TREES, WALL, WORLD, fireRadius, reachOf, type BrawlState, type Fighter } from '../engine/brawl.ts';
 import { BUILDS } from '../engine/builds.ts';
 import { POWER_LIST, SHOPS, canMake } from '../engine/shop.ts';
 import { SPELLS } from '../engine/spells.ts';
@@ -41,6 +41,7 @@ export class Arena {
   private rings: THREE.Mesh[] = [];
   private shadows: THREE.Mesh[] = [];
   private shields: THREE.Mesh[] = [];
+  private vines: THREE.Object3D[] = [];
   private auras: THREE.Mesh[] = [];       // rings around those who mog
   private tags: Tag[] = [];
   private sign: HTMLElement | null = null; // points at the nearest gnome hut
@@ -101,7 +102,7 @@ export class Arena {
   setMonkeys(looks: Look[], names: string[] = [], me = 0) {
     this.me = me;
     for (const m of this.monkeys) m.discard();
-    for (const o of [...this.rings, ...this.shadows, ...this.shields, ...this.auras, ...this.peels.values(), ...this.magic.values()]) discard(o);
+    for (const o of [...this.rings, ...this.shadows, ...this.shields, ...this.vines, ...this.auras, ...this.peels.values(), ...this.magic.values()]) discard(o);
     for (const t of this.tags) t.root.remove();
     this.sign?.remove();
     this.sign = null;
@@ -111,9 +112,20 @@ export class Arena {
     this.monkeys = looks.map((look, id) => new MonkeyModel(look, TEAM[id]));
     this.rings = looks.map((_, id) => this.add(new THREE.TorusGeometry(0.46, id === me ? 0.05 : 0.03, 4, 14).rotateX(Math.PI / 2), retro({ color: TEAM[id], glow: true })));
     this.shadows = looks.map(() => this.add(new THREE.CircleGeometry(0.4, 12).rotateX(-Math.PI / 2).scale(1, 1, 2.1).translate(0, 0, 0.62).rotateY(Math.atan2(SHADOW.x, SHADOW.z)), retro({ color: '#120b0a', opacity: 0.5, glow: true })));
+    this.vines = looks.map(() => { // around the feet of whoever an orangutan has caught
+      const knot = new THREE.Group();
+      for (let i = 0; i < 3; i++) {
+        const loop = new THREE.Mesh(facet(new THREE.TorusGeometry(0.36 - i * 0.05, 0.05, 4, 9).rotateX(Math.PI / 2)), retro({ color: ['#4f8a35', '#7dc24a', '#3f7030'][i] }));
+        loop.position.y = 0.1 + i * 0.13;
+        loop.rotation.set(i * 0.25 - 0.2, i * 2, 0.2 - i * 0.2);
+        knot.add(loop);
+      }
+      this.scene.add(knot);
+      return knot;
+    });
     this.shields = looks.map(() => this.add(new THREE.IcosahedronGeometry(0.78, 1), retro({ color: SPELLS.shield.color, opacity: 0.3, glow: true })));
     this.auras = looks.map(() => this.add(new THREE.TorusGeometry(MOG.radius, 0.05, 3, 48).rotateX(Math.PI / 2), retro({ color: '#ffe26a', opacity: 0.7, glow: true })));
-    for (const s of [...this.shields, ...this.auras]) s.visible = false;
+    for (const s of [...this.shields, ...this.vines, ...this.auras]) s.visible = false;
     for (const m of this.monkeys) this.scene.add(m.root);
     this.tags = names.map((name, id) => {
       const root = document.createElement('div');
@@ -141,7 +153,7 @@ export class Arena {
     this.monkeys.forEach((m, i) => {
       m.root.visible = i === id;
       if (i === id) m.place(STAGE);
-      this.shields[i].visible = false;
+      this.shields[i].visible = this.vines[i].visible = false;
     });
     this.arrow.visible = false;
     for (const t of this.tags) t.root.hidden = true;
@@ -178,19 +190,25 @@ export class Arena {
       model.drive({
         x, y, z, facing: f.facing, speed: Math.hypot(f.vx, f.vz), kind, arm: f.arm,
         progress: f.act ? Math.min(1, (f.at + part) / total) : 0,
-        reach: (kind === 'swing' ? f.swingFar - TREES[f.swing].r : reachOf(f)) / (f.burger > 0 ? BIG : f.mogged ? SMALL : 1), side: f.swingDir, stretched: f.stretch > 0,
-        fast: f.fast > 0, jelly: f.jelly > 0, big: f.burger > 0, mog: f.mog > 0, mogged: f.mogged, dazed: f.daze > 0 && f.stun > 0, jet: f.jet,
+        reach: (kind === 'swing' ? f.swingFar - TREES[f.swing].r : reachOf(f)) / (f.burger > 0 ? BIG : f.mogged ? SMALL : 1), side: f.swingDir,
+        fast: f.fast > 0 || f.zoom > 0, jelly: f.jelly > 0, big: f.burger > 0, mog: f.mog > 0, mogged: f.mogged, dazed: (f.daze > 0 || f.stomped) && f.stun > 0, jet: f.jet,
       });
       if (!f.out) model.shine(f.safe > 0);
-      if (time - this.puffed[id] > 0.06 && ((f.fast > 0 && Math.hypot(f.vx, f.vz) > 2) || (f.jet && f.jet !== 'aim'))) {
+      if (time - this.puffed[id] > 0.06 && (((f.fast > 0 || f.zoom > 0) && Math.hypot(f.vx, f.vz) > 2) || f.frenzy > 0 || (f.jet && f.jet !== 'aim'))) {
         this.puffed[id] = time;
         const at = new THREE.Vector3(x, y, z);
-        if (f.jet) this.fx.smoke(at, '#d8cfc6', 2, 0, 0.25); else this.fx.powder(at, 7, 0.3);
+        if (f.jet) this.fx.smoke(at, '#d8cfc6', 2, 0, 0.25);
+        else if (f.fast > 0) this.fx.powder(at, 7, 0.3);
+        else if (f.zoom > 0) this.fx.smoke(at, SPELLS.special.color, 1, 0, 0.3);
+        else this.fx.chunks(at.setY(y + 0.5), SPELLS.comet.color, 1, 0.5); // sparks
       }
       const bubble = this.shields[id];
       bubble.visible = f.shield > 40 || (f.shield > 0 && Math.sin(time * 40) > 0); // flickers before it goes
       bubble.position.set(x, y + 0.55, z);
       bubble.rotation.y = time;
+      const knot = this.vines[id];
+      knot.visible = f.tangled > 40 || (f.tangled > 0 && Math.sin(time * 40) > 0);
+      knot.position.set(x, y, z);
       this.rings[id].visible = this.shadows[id].visible = !f.out && !f.jet;
       this.rings[id].position.set(x, 0.05, z);
       // The ring shrinks away on a dash and is back to full size when the next one is ready.
@@ -346,18 +364,6 @@ export class Arena {
       o.rotation.y = time * 1.5;
       o.children[1].scale.setScalar(JET.radius * (f.jet === 'drop' ? Math.min(1, (f.jetAt + part) / JET.drop) : 0.25 + Math.sin(time * 8) * 0.05));
     }
-    for (const h of state.holes) {
-      const o = get(h.key, () => {
-        const g = new THREE.Group();
-        ball(g, 0.4, '#0a0418');
-        for (let i = 0; i < 3; i++) g.add(new THREE.Mesh(facet(new THREE.TorusGeometry(0.6 + i * 0.36, 0.05, 4, 16, Math.PI * 1.5).rotateX(Math.PI / 2)), retro({ color: [SPELLS.hole.color, '#ff7ad9', '#7a5cff'][i], glow: true })));
-        return g;
-      });
-      const grow = Math.min(1, (HOLE.ticks - h.left) / 12, h.left / 12);
-      o.position.set(h.x, 0.45, h.z);
-      o.scale.setScalar(Math.max(0.01, grow));
-      o.children.forEach((k, i) => { if (i) { k.rotation.y = time * (9 - i * 2); k.scale.setScalar(1.35 - ((time * 1.2 + i * 0.33) % 1) * 0.6); } });
-    }
     for (const w of state.walls) {
       const o = get(w.key, () => {
         const g = new THREE.Group();
@@ -500,6 +506,7 @@ export class Arena {
 function poseOf(f: Fighter): Pose['kind'] {
   if (f.out) return 'ghost';
   if (f.jet) return 'jet';
+  if (f.pound > 0) return 'pound';
   if (f.stun > 0) return f.slipping ? 'slip' : Math.hypot(f.vx, f.vz) > 0.9 ? 'stun' : 'dizzy';
   if (f.swing >= 0) return 'swing';
   if (f.dash > 0) return f.flung ? 'kick' : 'dash';
