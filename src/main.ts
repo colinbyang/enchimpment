@@ -1,0 +1,703 @@
+import '@fontsource/vt323/latin-400.css';
+import '@fontsource/press-start-2p/latin-400.css';
+import './style.css';
+import { BURGER, DASH, DUST, FIRE, IDLE, JELLY, MANA, MOG, TICKS, WALL, atShop, reachOf, roundPoints, startBrawl, step, type BrawlEvent, type BrawlState, type Fighter, type Stats, treeInReach } from './engine/brawl.ts';
+import { Bot } from './engine/bot.ts';
+import { BUILDS, SPECIES_LIST, type Species } from './engine/builds.ts';
+import { makeRandom } from './engine/rng.ts';
+import { ITEMS, ITEM_LIST, POWERS, POWER_LIST, canMake, priceOf, type PowerName } from './engine/shop.ts';
+import { SPELLS, SPELL_LIST, outline, type SpellName } from './engine/spells.ts';
+import { Arena, TILT } from './ui/arena.ts';
+import { ACTIONS, ACTION_LIST, DEFAULTS, allowed, copyBinds, label, readBinds, rebind, spoken, type Action } from './ui/binds.ts';
+import { carve } from './ui/carving.ts';
+import { Controls } from './ui/controls.ts';
+import { itemIcon, powerIcon } from './ui/icons.ts';
+import { HATS, TEAM, type Hat, type Look } from './ui/monkey.ts';
+import { music } from './ui/music.ts';
+import { cry, hello, sfx, sound } from './ui/sound.ts';
+import { loadRecordings } from './ui/recordings.ts';
+import { icon } from './ui/textures.ts';
+import * as THREE from 'three';
+
+const YOU = 0;
+const ROUNDS = 5;
+const NAMES = ['You', 'Bongo', 'Peaches', 'Dr. Ook'];
+const DUMMIES = ['You', 'Dummy', 'Big Dummy'];
+const HAT_NAMES: Record<Hat, string> = { pointy: 'Pointy', crooked: 'Crooked', wide: 'Wide', hood: 'Hood', helmet: 'Fishbowl' };
+const WORDS = ['SLAP', 'THWACK', 'WHAP', 'BOP', 'KAPOW', 'DONK'];
+const STATS = ['Health', 'Reach', 'Speed', 'Magic'] as const;
+
+// ---- Saved preferences -------------------------------------------------------
+const prefs = { name: '', species: 'chimp' as Species, hat: 'pointy' as Hat, sound: true, music: 0.7, binds: copyBinds(DEFAULTS) };
+try {
+  Object.assign(prefs, JSON.parse(localStorage.getItem('monkey-mayhem-5') ?? '{}'));
+} catch { /* storage is blocked or corrupt: use the defaults */ }
+prefs.binds = readBinds(prefs.binds);
+/** Names end up inside the page's HTML, so nothing that could be read as a tag gets through. */
+const cleanName = (name: unknown) => String(name ?? '').replace(/[<>&"]/g, '').slice(0, 12);
+function rename(name: unknown) {
+  prefs.name = cleanName(name);
+  NAMES[YOU] = DUMMIES[YOU] = prefs.name.trim() || 'You';
+}
+rename(prefs.name);
+if (!SPECIES_LIST.includes(prefs.species)) prefs.species = 'chimp';
+if (!HATS.includes(prefs.hat)) prefs.hat = 'pointy';
+sound.on = prefs.sound;
+music.setVolume(prefs.music);
+function savePrefs() {
+  sound.on = prefs.sound;
+  music.setVolume(prefs.music);
+  try { localStorage.setItem('monkey-mayhem-5', JSON.stringify(prefs)); } catch { /* not saved */ }
+}
+
+const app = document.querySelector<HTMLElement>('#app')!;
+const canvas = document.querySelector<HTMLCanvasElement>('#stage')!;
+const arena = new Arena(canvas, document.querySelector<HTMLElement>('#pops')!);
+if (import.meta.env.DEV) Object.assign(window, { arena }); // for poking around in the console
+const $ = <T extends HTMLElement>(selector: string) => app.querySelector<T>(selector)!;
+/** The shape to draw for a spell. The dot is where the line starts. */
+const glyph = (spell: SpellName) => {
+  const p = outline(spell).map(({ x, y }) => [Math.round(x * 32 + 4), Math.round(y * 32 + 4)]);
+  return `<svg viewBox="0 0 40 40" aria-hidden="true" style="--c:${SPELLS[spell].color}"><polyline points="${p.join(' ')}"/><circle cx="${p[0][0]}" cy="${p[0][1]}" r="3.4"/></svg>`;
+};
+let stopMatch = () => {};
+let measure = () => {}; // re-fits the camera around the menus
+addEventListener('resize', () => measure());
+
+// ---- Title screen ------------------------------------------------------------
+function choices<T>(name: string, label: string, options: [T, string][], current: T): string {
+  return `<fieldset><legend>${label}</legend><div class="row">${options.map(([value, text], i) =>
+    `<button type="button" data-set="${name}" data-index="${i}" aria-pressed="${value === current}">${text}</button>`).join('')}</div></fieldset>`;
+}
+
+/** Names a key in a sentence. It is kept up to date when the key is changed. */
+const key = (action: Action, slot = 0) => `<kbd data-key="${action}" data-slot="${slot}">${spoken(prefs.binds[action][slot])}</kbd>`;
+
+/** The table of keys: click a box, then press whatever should go in it. */
+function setUpBinds() {
+  let stop = () => {}; // stops listening for a key
+  const show = () => app.querySelectorAll<HTMLElement>('[data-bind], [data-key]').forEach((el) => {
+    const code = prefs.binds[(el.dataset.bind ?? el.dataset.key) as Action][Number(el.dataset.slot)];
+    el.textContent = el.dataset.bind ? label(code) : spoken(code);
+    el.classList.remove('waiting');
+  });
+  show();
+  app.querySelectorAll<HTMLElement>('[data-bind]').forEach((b) => b.addEventListener('click', () => {
+    stop();
+    show();
+    b.textContent = 'Press...';
+    b.classList.add('waiting');
+    const listen = new AbortController();
+    stop = () => listen.abort();
+    stopMatch = stop; // leaving the title screen stops it too
+    const options = { capture: true, signal: listen.signal };
+    let done = false;
+    const swallow = (e: Event) => {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      // Letting go can cause a click or a menu a moment later, which must not press anything either.
+      if (done && (e.type === 'mouseup' || e.type === 'keyup')) setTimeout(() => listen.abort(), 50);
+    };
+    const take = (e: Event, code: string) => {
+      swallow(e);
+      if (code !== 'Escape' && !allowed(code)) { b.textContent = 'Not that one'; return; }
+      if (code !== 'Escape') { prefs.binds = rebind(prefs.binds, b.dataset.bind as Action, Number(b.dataset.slot), code); savePrefs(); sfx.good(); }
+      show();
+      done = true;
+      removeEventListener('keydown', onKey, true);
+      removeEventListener('mousedown', onMouse, true);
+    };
+    const onKey = (e: KeyboardEvent) => take(e, e.code);
+    const onMouse = (e: MouseEvent) => take(e, `Mouse${e.button}`);
+    addEventListener('keydown', onKey, options);
+    addEventListener('mousedown', onMouse, options);
+    for (const type of ['click', 'auxclick', 'contextmenu', 'mouseup', 'keyup']) addEventListener(type, swallow, options);
+  }));
+  $('#usual').addEventListener('click', () => { prefs.binds = copyBinds(DEFAULTS); savePrefs(); sfx.tap(); show(); });
+}
+
+const TABS = [['monkey', 'Monkey'], ['hat', 'Hat'], ['guide', 'Guide'], ['options', 'Options']] as const;
+
+function showTitle() {
+  stopMatch();
+  music.play('title');
+  const SETS = {
+    species: SPECIES_LIST.map((s) => [s, BUILDS[s].name] as [Species, string]),
+    hat: HATS.map((h) => [h, HAT_NAMES[h]] as [Hat, string]),
+    music: [[0.7, 'On'], [0.3, 'Quiet'], [0, 'Off']] as [number, string][],
+    sound: [[true, 'On'], [false, 'Off']] as [boolean, string][],
+  };
+  app.className = 'title';
+  app.innerHTML = `
+    <h1>Enchimpment</h1>
+    <section class="window scroll">
+      <div class="tabs" role="tablist">${TABS.map(([id, text]) => `<button type="button" role="tab" id="tab-${id}" data-tab="${id}" aria-controls="page-${id}">${text}</button>`).join('')}</div>
+      <div class="page picks" role="tabpanel" id="page-monkey" aria-labelledby="tab-monkey">
+      <label class="name">Name<input id="name" maxlength="12" placeholder="You" autocomplete="off" spellcheck="false"></label>
+      ${choices('species', 'Pick a monkey', SETS.species, prefs.species)}
+      <p class="blurb"></p>
+      <dl class="stats">${STATS.map((s) => `<dt>${s}</dt><dd><i></i></dd>`).join('')}</dl>
+      </div>
+      <div class="page picks" role="tabpanel" id="page-hat" aria-labelledby="tab-hat">
+      ${choices('hat', 'Pick a hat', SETS.hat, prefs.hat)}
+      </div>
+      <div class="page" role="tabpanel" id="page-guide" aria-labelledby="tab-guide">
+      <details name="guide"><summary>How to play</summary>
+        <ol>
+          <li>Cast spells by holding ${key('draw')} and drawing a shape anywhere on the screen. Each one costs mana and needs a rest before you can cast it again.</li>
+          <li>Run the others out of health. Last monkey standing wins the round.</li>
+          <li>Move with ${key('up')}, ${key('left')}, ${key('down')} and ${key('right')}, or ${key('up', 1)} and friends.</li>
+          <li>Next to a tree, hold ${key('swing')} to swing around it. Slaps and meteors miss you up there. Let go to fly off feet first.</li>
+          <li>Letting go shakes a coconut loose. It likes to land on monkeys, so keep moving if a small ring shows up at your feet. It hurts you too.</li>
+          <li>Pick up twigs, rocks, mushrooms, coconuts and bananas by walking over them. Take them to a gnome hut at the edge of the forest and trade them for a powerup.</li>
+          <li>Coconuts only come from swinging. Bananas come from ghosts.</li>
+          <li>Trees stop fireballs and lightning, so hide behind them.</li>
+          <li>Up close, slap with ${key('hit')} or ${key('hit', 1)}. Knocking someone into a tree hurts them more.</li>
+          <li>Dash with ${key('dash')}. Nothing can hit you while you flash white at the end of it.</li>
+          <li>The forest catches fire after ${FIRE.from} seconds. Get to the middle.</li>
+          <li>On a phone, move with your left thumb and draw with your right.</li>
+          <li>Out? You're a ghost. Drop banana peels on the survivors.</li>
+        </ol>
+      </details>
+      <details name="guide"><summary>Spells</summary>
+        <ul class="spells">${SPELL_LIST.map((s) => `<li>${glyph(s)}<span><b>${SPELLS[s].name}</b><small>${SPELLS[s].does}</small></span></li>`).join('')}</ul>
+      </details>
+      <details name="guide"><summary>Gnome huts</summary>
+        <ul class="spells">${POWER_LIST.map((p) => `<li>${powerIcon(p, 'large')}<span><b>${POWERS[p].name}</b><small>${POWERS[p].does}</small><small class="price">${priceOf(p).map(([item, n]) => `${n} ${itemIcon(item)}`).join(' ')}</small></span></li>`).join('')}</ul>
+      </details>
+      </div>
+      <div class="page" role="tabpanel" id="page-options" aria-labelledby="tab-options">
+        ${choices('music', 'Music', SETS.music, prefs.music)}
+        ${choices('sound', 'Sound effects', SETS.sound, prefs.sound)}
+      <details class="binds"><summary>Controls</summary>
+        <p>Pick a box, then press a key or mouse button. Esc cancels.</p>
+        <div class="keys">${ACTION_LIST.map((a) => `<span>${ACTIONS[a]}</span>${[0, 1].map((i) => `<button type="button" data-bind="${a}" data-slot="${i}" aria-label="${ACTIONS[a]}, ${i ? 'second' : 'first'} key"></button>`).join('')}`).join('')}</div>
+        <button type="button" id="usual">Back to the usual keys</button>
+      </details>
+      </div>
+      <div class="row start"><button type="button" class="primary" id="play">Play</button><button type="button" id="practice">Practice</button></div>
+    </section>`;
+  const present = () => {
+    arena.setMonkeys([{ species: prefs.species, hat: prefs.hat }]);
+    const b = BUILDS[prefs.species];
+    $('.blurb').textContent = b.blurb;
+    const bars = [(b.health - 50) / 100, (b.reach - 0.6) / 1.05, (b.speed - 1.9) / 1.9, (b.magic - 0.5) / 1];
+    app.querySelectorAll<HTMLElement>('.stats i').forEach((bar, i) => { bar.style.width = `${Math.max(1, Math.round(bars[i] * 10)) * 10}%`; });
+    arena.present(0);
+  };
+  present();
+  app.querySelectorAll<HTMLElement>('[data-set]').forEach((b) => b.addEventListener('click', () => {
+    const name = b.dataset.set as keyof typeof SETS;
+    Object.assign(prefs, { [name]: SETS[name][Number(b.dataset.index)][0] });
+    app.querySelectorAll(`[data-set="${name}"]`).forEach((o) => o.setAttribute('aria-pressed', String(o === b)));
+    savePrefs();
+    sfx.tap();
+    if (name === 'species' || name === 'hat') { present(); arena.monkey(0).start('hop', 400); }
+  }));
+  // Up and down move the banana within a list.
+  app.querySelectorAll<HTMLElement>('.picks fieldset').forEach((list) => list.addEventListener('keydown', (e) => {
+    const way = { ArrowUp: -1, ArrowDown: 1 }[e.key];
+    if (!way) return;
+    e.preventDefault();
+    const all = [...list.querySelectorAll('button')];
+    const next = all[(all.indexOf(document.activeElement as HTMLButtonElement) + way + all.length) % all.length];
+    next.focus();
+    next.click();
+  }));
+  const open = (id: string) => TABS.forEach(([tab]) => {
+    $(`#page-${tab}`).hidden = tab !== id;
+    $(`#tab-${tab}`).setAttribute('aria-selected', String(tab === id));
+  });
+  app.querySelectorAll<HTMLElement>('[data-tab]').forEach((b) => b.addEventListener('click', () => { open(b.dataset.tab!); sfx.tap(); }));
+  open('monkey');
+  const name = $<HTMLInputElement>('#name');
+  name.value = prefs.name;
+  name.addEventListener('input', () => { rename(name.value); if (name.value !== prefs.name) name.value = prefs.name; savePrefs(); });
+  name.addEventListener('keydown', (e) => { if (e.key === 'Enter') name.blur(); });
+  setUpBinds();
+  $('#play').addEventListener('click', () => startMatch(runMatch));
+  $('#practice').addEventListener('click', () => startMatch(runPractice));
+  measure = () => {
+    const box = $('.window').getBoundingClientRect();
+    const title = $('h1').getBoundingClientRect();
+    arena.setInsets(innerWidth >= 800
+      ? { top: title.bottom * 0.6, bottom: 40, left: 20, right: innerWidth - box.left }
+      : { top: title.bottom, bottom: Math.max(0, innerHeight - box.top), left: 0, right: 0 });
+  };
+  measure();
+}
+
+// ---- A match -----------------------------------------------------------------
+function startMatch(run: (signal: AbortSignal) => Promise<void>) {
+  stopMatch();
+  const abort = new AbortController();
+  stopMatch = () => abort.abort();
+  run(abort.signal).catch((error) => {
+    if (!abort.signal.aborted) throw error; // leaving mid-match is fine, real bugs are not
+  });
+}
+
+/** Like Thread.sleep, but it does not block the page and stops if you leave the match. */
+function wait(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal.aborted) return reject(signal.reason);
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', cancel);
+      resolve();
+    }, ms);
+    function cancel() { clearTimeout(timer); reject(signal.reason); }
+    signal.addEventListener('abort', cancel, { once: true });
+  });
+}
+/** Keeps the winner in view beside a results box, or above it on phones. */
+function makeRoomFor(box: HTMLElement) {
+  measure = () => {
+    const r = box.getBoundingClientRect();
+    const top = $('.players').getBoundingClientRect().bottom + 4;
+    arena.setInsets(innerWidth >= 800 ? { top: top + 125, bottom: 10, left: 8, right: innerWidth - r.left } : { top: top + 60, bottom: innerHeight - r.top, left: 8, right: 8 });
+  };
+  measure();
+}
+
+/** Builds the screen for a fight: your health and mana, the scores, the spellbook, a crystal ball, and buttons for thumbs. */
+function openStage(names: string[], title: string) {
+  app.className = 'match';
+  app.innerHTML = `
+    <div id="touch" aria-hidden="true"></div>
+    <svg id="ink" aria-hidden="true"><polyline/></svg>
+    <header class="window"><button type="button" id="quit">Leave</button><h2>${title}</h2><button type="button" id="mute"></button></header>
+    <section class="vitals" aria-label="Your health and mana"><div class="bar health"><i></i><span></span></div><div class="bar mana"><i></i><span></span></div>
+      <div class="bag">${ITEM_LIST.map((item) => `<b data-item="${item}" title="${ITEMS[item]}">${itemIcon(item)}<span>0</span></b>`).join('')}</div>
+      ${(['dust', 'jelly', 'burger', 'pill'] as const).map((p) => `<div class="buff" data-buff="${p}" hidden>${powerIcon(p)}<i></i></div>`).join('')}</section>
+    <section class="players">${names.map((name, id) => `
+      <div class="player window" data-id="${id}" style="--team:${TEAM[id]}"><b>${name}</b><span class="points"></span><i class="life"></i></div>`).join('')}
+    </section>
+    <aside class="book window"><p>Draw to cast<small>Hold ${spoken(prefs.binds.draw[0])}</small></p>${SPELL_LIST.map((s) => `<div data-spell="${s}">${glyph(s)}<span>${SPELLS[s].name}</span><small>${SPELLS[s].mana}</small></div>`).join('')}</aside>
+    <div class="ball" aria-hidden="true"><div></div><b></b></div>
+    <section class="shop window" aria-label="Gnome hut" hidden><h2>Gnome hut</h2>${POWER_LIST.map((p, i) => `
+      <button type="button" data-power="${p}">${powerIcon(p, 'large')}<span><b>${POWERS[p].name}</b><em>${priceOf(p).map(([item, n]) => `<i data-need="${item}">${n}${itemIcon(item)}</i>`).join('')}</em></span><kbd>Press ${spoken(prefs.binds[`make${i + 1}` as Action][0])}</kbd></button>`).join('')}</section>
+    <p class="hint" hidden></p>
+    <p class="banner" aria-live="polite"></p>
+    <div id="knob" hidden><i></i></div>
+    <div class="thumbs" hidden><button type="button" id="dash">DASH</button><button type="button" id="swing">SWING</button><button type="button" id="slap" class="primary">SLAP</button></div>`;
+  $('#quit').addEventListener('click', showTitle);
+  const showMute = () => {
+    $('#mute').innerHTML = icon(prefs.music > 0 ? '🎵' : '🔇');
+    $('#mute').setAttribute('aria-label', prefs.music > 0 ? 'Turn music off' : 'Turn music on');
+  };
+  showMute();
+  $('#mute').addEventListener('click', () => { prefs.music = prefs.music > 0 ? 0 : 0.7; savePrefs(); showMute(); });
+}
+const card = (id: number) => $(`.player[data-id="${id}"]`);
+const banner = (text: string) => { $('.banner').textContent = text; };
+/** Fits the arena between the menus. */
+function wholeArena() {
+  const top = $('.players').getBoundingClientRect().bottom + 4;
+  const book = $('.book').getBoundingClientRect();
+  arena.setInsets(innerWidth >= 800 ? { top: 30, bottom: 14, left: book.right, right: 14 } : { top, bottom: innerHeight - book.top, left: 6, right: 6 });
+}
+function lineUp(looks: Look[], practice = false) {
+  for (const p of app.querySelectorAll('.player')) p.classList.remove('ghost');
+  arena.setMonkeys(looks, practice ? DUMMIES : NAMES);
+  const start = startBrawl(looks.map((l) => l.species), practice);
+  arena.show(start, start, 0);
+  measure = wholeArena;
+  measure();
+}
+
+async function runMatch(signal: AbortSignal) {
+  const random = makeRandom(Math.floor(Math.random() * 2 ** 31));
+  const others = SPECIES_LIST.filter((s) => s !== prefs.species).map((s) => ({ s, k: random() })).sort((a, b) => a.k - b.k).slice(0, 3);
+  const looks: Look[] = [{ species: prefs.species, hat: prefs.hat },
+    ...others.map(({ s }, i) => ({ species: s, hat: HATS[(HATS.indexOf(prefs.hat) + i + 1) % HATS.length] }))];
+  const score = NAMES.map(() => 0);
+  const totals: Stats[] = NAMES.map(() => ({ knockouts: 0, damage: 0, magic: 0, swings: 0, haunts: 0, burnt: 0, crafts: 0 }));
+  openStage(NAMES, '');
+  const showScore = () => score.forEach((s, id) => { card(id).querySelector('.points')!.textContent = String(s); });
+  showScore();
+
+  for (let round = 1; round <= ROUNDS; round++) {
+    $('h2').textContent = `Round ${round} of ${ROUNDS}`;
+    for (const part of ['.book', '.vitals', '.ball']) $(part).hidden = false;
+    lineUp(looks);
+    const end = await brawl(looks, false, random, signal);
+    end.fighters.forEach((f) => { for (const key of Object.keys(totals[f.id]) as (keyof Stats)[]) totals[f.id][key] += f.stats[key]; });
+    const gained = roundPoints(end);
+    gained.forEach((p, id) => { score[id] += p; });
+    showScore();
+
+    sfx.win();
+    banner(`${end.winner === YOU ? 'You win' : `${NAMES[end.winner]} wins`} the round!`);
+    if (end.fighters[end.winner].out) lineUp(looks); // both went at once, and nobody should cheer as a ghost
+    celebrate(end.winner);
+    const box = document.createElement('section');
+    box.className = 'result window';
+    box.innerHTML = `
+      <ul>${gained.map((p, id) => ({ p, id })).sort((a, b) => b.p - a.p).map(({ p, id }) => `
+        <li style="--team:${TEAM[id]}"><span><b>${NAMES[id]}</b><small>${BUILDS[looks[id].species].name}</small></span><em>+${p}</em></li>`).join('')}</ul>
+      <button type="button" class="primary">${round < ROUNDS ? 'Next round' : 'See who won'}</button>`;
+    app.append(box);
+    makeRoomFor(box);
+    const next = box.querySelector('button')!;
+    next.focus();
+    await new Promise<void>((resolve, reject) => {
+      next.addEventListener('click', () => resolve(), { once: true });
+      signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+    });
+    box.remove();
+  }
+  showResults(score, totals, looks);
+}
+
+/** An endless duel with two monkeys who just stand there. */
+async function runPractice(signal: AbortSignal) {
+  const looks: Look[] = [{ species: prefs.species, hat: prefs.hat }, { species: 'chimp', hat: 'crooked' }, { species: 'gorilla', hat: 'wide' }];
+  openStage(DUMMIES, 'Practice');
+  lineUp(looks, true);
+  await brawl(looks, true, Math.random, signal);
+}
+
+function celebrate(winner: number) {
+  for (const part of ['.book', '.vitals', '.ball', '.hint', '.shop']) $(part).hidden = true;
+  arena.present(winner, true);
+  arena.monkey(winner).mood('happy');
+  arena.monkey(winner).start('griddy');
+  arena.fx.confetti(arena.stage.setY(1));
+}
+
+function fill(bar: string, value: number, most: number) {
+  const el = $(bar);
+  el.style.setProperty('--full', String(value / most));
+  el.querySelector('span')!.textContent = String(Math.ceil(value));
+}
+
+/** Dims what you cannot cast. A spell that is resting shows the seconds left, over a bar that fills up. */
+function showBook(me: Fighter, practice: boolean) {
+  app.querySelectorAll<HTMLElement>('.book [data-spell]').forEach((el) => {
+    const spell = el.dataset.spell as SpellName;
+    const left = me.cool[spell];
+    el.classList.toggle('resting', left > 0);
+    el.classList.toggle('poor', me.out || me.burger > 0 || left > 0 || me.mana < SPELLS[spell].mana);
+    el.style.setProperty('--rested', String(1 - left / (SPELLS[spell].rest * TICKS * (practice ? 0.5 : 1))));
+    el.querySelector('small')!.textContent = left > 0 ? `${Math.ceil(left / TICKS)}s` : String(SPELLS[spell].mana);
+  });
+}
+/** What you are carrying, which powerups are running, and what you can afford. */
+function showBag(me: Fighter) {
+  for (const item of ITEM_LIST) {
+    const slot = $(`[data-item="${item}"]`);
+    slot.querySelector('span')!.textContent = String(me.bag[item]);
+    slot.classList.toggle('none', me.bag[item] === 0);
+  }
+  for (const [name, left] of [['dust', me.fast / DUST.ticks], ['jelly', me.jelly / JELLY.ticks], ['burger', me.burger / BURGER.ticks], ['pill', me.mog / MOG.ticks]] as const) {
+    const buff = $(`[data-buff="${name}"]`);
+    buff.hidden = left <= 0;
+    buff.style.setProperty('--full', String(left));
+  }
+  for (const p of POWER_LIST) {
+    const button = $(`[data-power="${p}"]`);
+    button.classList.toggle('poor', !canMake(me.bag, p));
+    for (const [item, n] of priceOf(p)) button.querySelector(`[data-need="${item}"]`)!.classList.toggle('short', me.bag[item] < n);
+  }
+}
+
+/** Plays one brawl in real time and returns how it ended. */
+async function brawl(looks: Look[], practice: boolean, random: () => number, signal: AbortSignal): Promise<BrawlState> {
+  let state = startBrawl(looks.map((l) => l.species), practice);
+  let old = state;
+  const bots = looks.map((_, id) => new Bot(id, random));
+  if (import.meta.env.DEV) Object.assign(window, { peek: () => state }); // the same, for the duel
+  const fight = new AbortController(); // stops the controls when the brawl ends
+  const live = AbortSignal.any([signal, fight.signal]);
+  const book = $('.book');
+  const ball = $('.ball');
+  const watch = (spell: SpellName | null, done: boolean) => {
+    book.querySelectorAll<HTMLElement>('[data-spell]').forEach((el) => el.classList.toggle('lit', el.dataset.spell === spell));
+    ball.classList.toggle('lit', !!spell);
+    if (spell) { ball.querySelector('div')!.innerHTML = glyph(spell); ball.querySelector('b')!.textContent = SPELLS[spell].name; }
+    $('#ink').style.setProperty('--c', spell ? SPELLS[spell].color : '#ffffff');
+    if (!done) return;
+    setTimeout(() => { book.querySelector('.lit')?.classList.remove('lit'); ball.classList.remove('lit'); }, 700);
+    if (!spell && !state.fighters[YOU].out) {
+      const me = state.fighters[YOU];
+      sfx.fizzle();
+      arena.pop(me.x, 1.7, me.z, '???');
+    }
+  };
+  const controls = new Controls({
+    area: $('#touch'), buttons: { hit: $('#slap'), swing: $('#swing'), dash: $('#dash') }, knob: $('#knob'), ink: app.querySelector<SVGPolylineElement>('#ink polyline')!,
+  }, prefs.binds, TILT, watch, live);
+  app.querySelectorAll<HTMLElement>('[data-power]').forEach((b) => b.addEventListener('click', () => { controls.buy(b.dataset.power as PowerName); b.blur(); }, { signal: live }));
+  (document.activeElement as HTMLElement | null)?.blur();
+  $('.thumbs').hidden = false;
+  $('.thumbs').classList.remove('ghost');
+  let swings = 0; // the hint about trees goes away once you have done it a few times
+  music.play(practice ? 'draw' : 'match');
+  arena.show(old, state, 0);
+  measure();
+  if (!practice) for (const n of ['3', '2', '1']) {
+    banner(n);
+    sfx.count(false);
+    await wait(700, signal);
+  }
+  banner(practice ? matchMedia('(pointer: fine)').matches ? `Hold ${spoken(prefs.binds.draw[0])} and draw` : 'Draw a shape to cast it' : 'FIGHT!');
+  sfx.count(true);
+  const hide = setTimeout(() => banner(''), practice ? 5000 : 700);
+
+  await new Promise<void>((resolve, reject) => {
+    let last = performance.now();
+    let owed = 0;   // time the simulation still has to catch up on
+    let freeze = 0; // a tiny pause on big hits, which makes them feel heavy
+    let shopping = atShop(state.fighters[YOU]); // rounds start beside a hut, which is no reason for a chat
+    let greeted = -9999;
+    let after = 0;  // time since the brawl ended
+    const frame = (now: number) => {
+      if (signal.aborted) return reject(signal.reason);
+      const dt = Math.min(100, now - last);
+      last = now;
+      if (freeze > 0) freeze -= dt;
+      else owed += dt * (state.over ? 0.3 : 1); // slow motion for the final blow
+      while (owed >= 1000 / 60) {
+        owed -= 1000 / 60;
+        old = state;
+        const result = step(state, bots.map((bot, id) => (id === YOU ? controls.read() : practice ? IDLE : bot.decide(state))));
+        state = result.state;
+        for (const f of state.fighters) if (f.jet === 'drop' && f.jetAt === 0) { // somebody just started diving; far-off ones are quiet
+          const at = state.fighters[YOU];
+          sfx.dive(f.id === YOU ? 1 : Math.max(0.12, 1 - Math.hypot(f.x - at.x, f.z - at.z) / 10));
+        }
+        for (const event of result.events) {
+          freeze = Math.max(freeze, react(event, state, signal));
+          if (event.type === 'swing' && event.id === YOU) swings++;
+        }
+      }
+      arena.show(old, state, owed / (1000 / 60));
+      state.fighters.forEach((f) => card(f.id).style.setProperty('--full', String(f.health / BUILDS[f.species].health)));
+      const me = state.fighters[YOU];
+      $('#dash').style.setProperty('--charge', String(1 - me.rest / DASH.rest));
+      fill('.health', me.health, BUILDS[me.species].health);
+      fill('.mana', me.mana, MANA);
+      showBook(me, practice);
+      showBag(me);
+      const open = !state.over && atShop(me);
+      if (open && !shopping && now - greeted > 5000) { // it does not repeat itself while you hang around
+        greeted = now;
+        hello();
+        arena.greet("hey, what's up dude");
+      }
+      shopping = open;
+      $('.shop').hidden = !open;
+      $('#slap').textContent = me.out ? 'PEEL' : me.jet ? 'DROP' : 'SLAP';
+      const tree = !me.out && !state.over && me.swing < 0 && me.stun === 0 && me.swingRest === 0 && treeInReach(me) >= 0;
+      $('#swing').classList.toggle('ready', tree || me.swing >= 0);
+      const hint = $('.hint');
+      const phone = !matchMedia('(pointer: fine)').matches;
+      const rich = me.stats.crafts === 0 && !me.out && !state.over && POWER_LIST.some((p) => canMake(me.bag, p));
+      const tip = me.jet === 'aim' ? phone ? 'Steer with your left thumb, then DROP' : `Steer to where you want to land. ${spoken(prefs.binds.hit[0]).replace(/^./, (c) => c.toUpperCase())} to drop!`
+        : me.jet || open ? ''
+        : me.swing >= 0 && !me.out && swings < 3 ? 'Let go to fly'
+        : tree && swings < 3 ? (phone ? 'Hold SWING' : `Hold ${spoken(prefs.binds.swing[0])} to swing`)
+        : rich ? 'Take your loot to a gnome hut' : '';
+      hint.hidden = !tip;
+      hint.textContent = tip;
+      if (state.over) after += dt;
+      if (after > 1500) resolve(); else requestAnimationFrame(frame);
+    };
+    requestAnimationFrame(frame);
+  }).finally(() => {
+    clearTimeout(hide);
+    fight.abort();
+    $('.hint')?.setAttribute('hidden', '');
+    $('.shop')?.setAttribute('hidden', '');
+    $('.thumbs')?.setAttribute('hidden', '');
+    $('#knob')?.setAttribute('hidden', '');
+  });
+  return state;
+}
+
+/** Shows and sounds out one event. Returns how long to freeze, in milliseconds. */
+function react(event: BrawlEvent, state: BrawlState, signal: AbortSignal): number {
+  const f = 'id' in event ? state.fighters[event.id] : null;
+  const at = f ? new THREE.Vector3(f.x, f.y, f.z) : new THREE.Vector3();
+  const say = (text: string, kind = '') => arena.pop(at.x, at.y + 1.5, at.z, text, kind);
+  const mine = f?.id === YOU || ('by' in event && event.by === YOU);
+  switch (event.type) {
+    case 'slap': {
+      const build = BUILDS[f!.species];
+      sfx.swing((build.weight - 0.8) * 1.6);
+      arena.fx.swoosh(at, f!.facing, reachOf(f!), TEAM[f!.id], (build.swing / 60) * 1000);
+      return 0;
+    }
+    case 'swing': sfx.vine(); if (mine) say('WHEE'); return 0;
+    case 'fling': sfx.dash(); arena.fx.dash(at, f!.facing, TEAM[event.id]); return 0;
+    case 'healed': return 0;
+    case 'fizzle': if (event.id === YOU) { sfx.fizzle(); say(event.why === 'mana' ? 'NO MANA' : event.why === 'rest' ? 'NOT YET' : event.why === 'full' ? 'TOO FULL' : event.why === 'healthy' ? 'ALREADY HEALTHY' : 'NEED MORE STUFF', event.why === 'items' ? 'small' : ''); } return 0;
+    case 'pickup':
+      if (event.id !== YOU) return 0;
+      sfx.pickup(f!.bag[event.kind]);
+      say(`+1 ${event.kind.toUpperCase()}`, 'small');
+      $(`[data-item="${event.kind}"]`).animate([{ transform: 'scale(1.5)' }, { transform: 'none' }], 250);
+      return 0;
+    case 'craft':
+      if (mine) sfx.craft();
+      if (event.power === 'jetpack') { if (mine) sfx.jetpack(); }
+      else sfx[event.power](mine ? 1 : Math.max(0.1, 0.7 - Math.hypot(at.x - state.fighters[YOU].x, at.z - state.fighters[YOU].z) / 14));
+      arena.fx.cast(at, event.power === 'smoothie' ? '#7dff8a' : event.power === 'dust' ? '#f0d684' : '#ffcf33');
+      if (event.power === 'dust') arena.fx.powder(at.clone().setY(0.3), 90, 0.75);
+      if (event.power === 'smoothie') arena.fx.shockwave(at.clone(), '#7dff8a');
+      if (event.power === 'jetpack') { at.y = 0; arena.fx.impact(at); if (mine) arena.shakeBy(0.12); }
+      say(POWERS[event.power].name.toUpperCase(), mine ? 'big' : 'small');
+      return mine ? 60 : 0;
+    case 'mogged':
+      say('MOGGED', event.id === YOU ? 'big' : '');
+      if (event.id === YOU) sfx.mogged();
+      return 0;
+    case 'crash':
+      sfx.crash();
+      arena.fx.crash(new THREE.Vector3(event.x, 0, event.z));
+      arena.shakeBy(0.3);
+      arena.pop(event.x, 1.8, event.z, 'KABOOM', 'big');
+      return 60;
+    case 'return': arena.fx.cast(at, TEAM[f!.id]); return 0;
+    case 'dash':
+      sfx.dash();
+      arena.fx.dash(at, event.angle, TEAM[event.id]);
+      return 0;
+    case 'dodge':
+      if (!mine) return 0;
+      sfx.dodge();
+      say('DODGE');
+      return event.id === YOU ? 50 : 0;
+    case 'block':
+      sfx.block();
+      arena.fx.cast(at, SPELLS.shield.color);
+      say('BLOCKED');
+      return mine ? 50 : 0;
+    case 'cast': {
+      const { name, color } = SPELLS[event.spell];
+      const me = state.fighters[YOU];
+      const near = mine ? 1 : Math.max(0.1, 0.65 - Math.hypot(at.x - me.x, at.z - me.z) / 16); // your own magic is the loudest
+      cry[event.spell](near, 1 + (BUILDS[f!.species].weight - 1) * 0.8);
+      if (event.spell === 'wall') { // dust along the crack in the ground
+        for (const w of state.walls) if (w.left > WALL.ticks - 2) arena.fx.smoke(new THREE.Vector3(w.x, 0, w.z), '#a8937c', 3, 0, 0.6);
+        if (mine) arena.shakeBy(0.12);
+      }
+      arena.fx.cast(at, color);
+      if (mine) say(name.toUpperCase(), 'small');
+      return 0;
+    }
+    case 'coconut': case 'crack': case 'land': {
+      const me = state.fighters[YOU];
+      const near = Math.max(0.12, 1 - Math.hypot(event.x - me.x, event.z - me.z) / 10); // far-off ones are quiet
+      if (event.type === 'coconut') { sfx.falling(near); return 0; }
+      if (event.type === 'land') { sfx.knock(near); return 0; }
+      sfx.crack(near);
+      arena.fx.chunks(new THREE.Vector3(event.x, 0.2, event.z), '#8a5a34', 6, 0.8);
+      arena.fx.chunks(new THREE.Vector3(event.x, 0.2, event.z), '#fff6e6', 5, 0.7);
+      return 0;
+    }
+    case 'burst':
+      sfx.burst();
+      arena.fx.chunks(new THREE.Vector3(event.x, 0.6, event.z), '#ff8a2a', 7, 0.7);
+      return 0;
+    case 'impact':
+      sfx.impact();
+      arena.fx.impact(new THREE.Vector3(event.x, 0, event.z));
+      arena.shakeBy(0.14);
+      return 30;
+    case 'hit': {
+      const power = Math.min(2.2, event.force / 4.5);
+      sfx.bonk(power);
+      arena.fx.bonk(at, power);
+      if (event.jelly) { // it stretches away from whoever did it
+        const by = state.fighters[event.by];
+        const gap = Math.hypot(at.x - by.x, at.z - by.z) || 1;
+        arena.monkey(event.id).wobble((at.x - by.x) / gap, (at.z - by.z) / gap, 14 + power * 6);
+        sfx.boing();
+        if (event.cause !== 'crash') say('BOING');
+      }
+      if (event.cause === 'zap') {
+        const by = state.fighters[event.by];
+        arena.fx.bolt(new THREE.Vector3(by.x, 0.9, by.z), new THREE.Vector3(event.x, 0.5, event.z));
+      } else if (event.cause === 'kick') say('FLYING KICK', mine ? 'big' : '');
+      else if (event.cause === 'coconut' && mine) say('COCONUT');
+      else if (event.cause === 'slap' && mine) say(WORDS[Math.floor(Math.random() * WORDS.length)]);
+      if (event.damage) arena.pop(at.x, at.y + 0.95, at.z, String(event.damage), `damage ${event.id === YOU ? 'ow' : ''}`);
+      if (event.id === YOU) arena.flash('#ff3a5a', 0.28);
+      if (mine || power > 1.1) arena.shakeBy(0.03 + power * 0.05);
+      return mine ? 45 + power * 35 : 0;
+    }
+    case 'hurt':
+      if (event.cause === 'slam') { sfx.bonk(1.6); arena.fx.bonk(at, 1.4); if (mine) arena.shakeBy(0.12); say('CRUNCH', 'big'); }
+      arena.pop(at.x, at.y + 0.95, at.z, String(event.damage), `damage ${event.id === YOU ? 'ow' : ''}`);
+      return event.cause === 'slam' && mine ? 60 : 0;
+    case 'peel': sfx.peel(); return 0;
+    case 'slip': sfx.slip(); say('WHOOPS'); return 0;
+    case 'beaten': {
+      sfx.lost();
+      arena.fx.lost(new THREE.Vector3(event.x, 0.2, event.z), TEAM[event.id]);
+      arena.pop(event.x, 1.6, event.z, event.by === null ? 'TOASTY' : 'POOF', 'big');
+      arena.shakeBy(0.16);
+      if (state.practice) return 0;
+      arena.monkey(event.id).haunt();
+      card(event.id).classList.add('ghost');
+      if (event.id === YOU && !state.over) {
+        banner('Ghost time! Drop peels');
+        $('.thumbs').classList.add('ghost');
+        setTimeout(() => { if (!signal.aborted && $('.banner').textContent!.startsWith('Ghost time')) banner(''); }, 2600);
+      }
+      return 0;
+    }
+    case 'fire':
+      arena.burn();
+      sfx.rumble();
+      music.play('danger');
+      banner('The forest is on fire!');
+      setTimeout(() => { if (!signal.aborted && $('.banner').textContent!.startsWith('The forest')) banner(''); }, 2400);
+      return 0;
+    case 'over': arena.flash('#ffffff', 0.5); return 160;
+  }
+}
+
+// ---- The end -----------------------------------------------------------------
+function showResults(score: number[], totals: Stats[], looks: Look[]) {
+  music.play('title');
+  // Ties go to whoever knocked out more monkeys.
+  const order = score.map((_, id) => id).sort((a, b) => score[b] - score[a] || totals[b].knockouts - totals[a].knockouts);
+  const winner = order[0];
+  lineUp(looks); // everyone is solid again, even those who ended as ghosts
+  celebrate(winner);
+  $('h2').textContent = 'Final scores';
+  $('.banner').textContent = '';
+  const award = (title: string, emoji: string, key: keyof (typeof totals)[number], why: (n: number) => string) => {
+    const best = Math.max(...totals.map((t) => t[key]));
+    if (best === 0) return '';
+    const who = NAMES.filter((_, id) => totals[id][key] === best).join(' + ');
+    return `<li>${icon(emoji)}<span><b>${title}: ${who}</b><small>${why(best)}</small></span></li>`;
+  };
+  const s = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+  const box = document.createElement('section');
+  box.className = 'result window final';
+  box.innerHTML = `
+    <h2>${winner === YOU ? 'You win!' : `${NAMES[winner]} wins!`}</h2>
+    <ul class="awards">
+      ${award('Spookiest Monkey', '👻', 'haunts', (n) => `${s(n, 'monkey', 'monkeys')} slipped on their peels`)}
+      ${award('Best Bouncer', '🚀', 'knockouts', (n) => `${s(n, 'monkey', 'monkeys')} turned into ghosts`)}
+      ${award('Archmage', '🔮', 'magic', (n) => `${s(n, 'hit')} with spells`)}
+      ${award('Heavy Hitter', '💥', 'damage', (n) => `dealt ${Math.round(n)} damage`)}
+      ${award('Branch Manager', '🌲', 'swings', (n) => `swung around ${s(n, 'tree')}`)}
+      ${award("Gnome's Best Friend", '🍄', 'crafts', (n) => `made ${s(n, 'powerup')}`)}
+      ${award('Extra Crispy', '🔥', 'burnt', (n) => `burnt up ${s(n, 'time')}`)}
+    </ul>
+    <button type="button" class="primary" id="rematch">Rematch</button>
+    <button type="button" id="menu">Change monkey</button>`;
+  app.append(box);
+  makeRoomFor(box);
+  $('#rematch').addEventListener('click', () => startMatch(runMatch));
+  $('#menu').addEventListener('click', showTitle);
+  $('#rematch').focus();
+}
+
+carve();
+void loadRecordings();
+showTitle();

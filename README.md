@@ -1,0 +1,106 @@
+# Enchimpment
+
+A browser party game with a PlayStation 1 look. **Wizard monkeys. Very long arms. One dark forest.**
+Draw shapes to cast spells, swing around trees to dodge, and be the last monkey with health left. Five rounds of about a minute. For now you play against three bots.
+
+```
+npm install
+npm run dev       # play it
+npm test          # check the rules, the spell shapes and the songs
+npm run balance   # 800 bot duels: length, damage, which monkeys win
+npm run build     # make the website in dist/
+```
+
+## Controls
+
+| | Computer | Phone |
+|---|---|---|
+| Move | WASD or arrows | Left thumb |
+| Slap | Left click or Space | SLAP, or tap the right side |
+| Swing around a tree | Hold F or E next to one | Hold SWING |
+| Dash (safe at the end of it) | Shift | DASH |
+| Cast a spell | Hold right click (or Q) and draw a shape | Draw a shape on the right side |
+| Order at a gnome hut | 1 to 6, or click | Tap |
+
+Letting go of a tree drops a coconut somewhere near it. A small ring marks the spot, and it hurts whoever is there. If it misses, you can pick it up.
+
+Every key and mouse button can be changed under Options on the start screen.
+
+## Monkeys
+
+Gorilla: most health, short reach, slow. Orangutan: tough, heavy slaps. Chimp: all-round. Gibbon: longest arms, light. Capuchin: quick, and mana comes back fastest.
+All of their numbers are in `src/engine/builds.ts`.
+
+## Items and gnome huts
+
+Walk over things to pick them up (five of each at most), then take them to one of the four huts at the edge. Powerups start the moment they are made.
+
+| Powerup | Costs | What it does |
+|---|---|---|
+| Coconut Jetpack | 1 coconut, 1 twig, 1 rock | Launches you out of reach. Steer the target, drop, and hurt everyone near it. You land dizzy for a second. |
+| Banana Smoothie | 3 bananas | Heals 60 health at once |
+| Coconut Jelly | 2 coconuts | For 8 seconds hits do about half the damage, and cannot stun you or knock you back |
+| Mushroom Burger | 2 rocks, 1 twig, 1 mushroom | For 8 seconds you are huge: slaps reach further and hit much harder, and hits hurt you less. No spells. |
+| Black Pill | 4 mushrooms | For 8 seconds you mog: everyone near you shrinks, hides its face, moves at half speed and does half the damage |
+| Mushroom Dust | 2 mushrooms, 1 rock | Ridiculous speed for 7 seconds |
+
+Twigs, rocks and mushrooms lie around, coconuts only fall when someone swings (and tend to fall on people), and ghosts drop a banana with every peel.
+Prices are in `src/engine/shop.ts`. How long and how strong they are is at the top of `src/engine/brawl.ts`.
+
+## How drawing a spell works
+
+`recognize()` in `src/engine/spells.ts` never compares pictures. It measures how the line behaves, so size, speed,
+direction and a little tilt do not matter. Each spell costs mana, which comes back over time,
+and then needs its own rest before you can cast it again (`rest` in `SPELLS`, in seconds).
+
+| Shape | Spell | How it is told apart |
+|---|---|---|
+| Line | Fireball | The ends are almost as far apart as the line is long |
+| Spiral | Black Hole | It turns through much more than one full circle |
+| Zigzag | Lightning | It bends one way, then the other |
+| Triangle | Meteor | It closes, and fills about half of its tightest box |
+| Circle | Shield | It closes, and fills about 79% of the box |
+| Square | Stone Wall | It closes, and fills nearly all of the box |
+| V | Long Arms | One bend, pointing down |
+| Arrow up | Heal | One bend, pointing up |
+
+`tests/spells.test.ts` draws 400 shaky versions of each and checks that nearly all are read correctly.
+
+## Where things are
+
+| File | Job |
+|---|---|
+| `src/engine/brawl.ts` | The duel, and where the trees stand: `step(state, inputs)` moves everything by 1/60 second |
+| `src/engine/builds.ts`, `spells.ts` | The monkeys' strengths, and the spells. **Tweak balance here.** |
+| `src/engine/shop.ts` | Items, powerup prices and where the huts stand |
+| `src/engine/bot.ts` | How bots fight, gather and shop |
+| `src/ui/controls.ts`, `binds.ts` | Keyboard, mouse, touch and drawing, and which key does what |
+| `src/ui/monkey.ts` | How the monkeys move. Hands get a target, and the arms bend to reach it. |
+| `src/ui/sculpt.ts` | Digital clay: melts simple shapes together and wraps one smooth skin around them |
+| `src/ui/bodies.ts` | Each monkey's build and fur colors, and the sculpting of bodies, heads and hands |
+| `src/ui/faces.ts` | The faces, painted with brush strokes: calm, blinking, hurt, happy and mogging |
+| `src/ui/arena.ts`, `scenery.ts`, `effects.ts` | The camera, the forest and spell effects |
+| `src/ui/props.ts`, `icons.ts` | Models of the items and the jetpack, and their little pictures |
+| `src/ui/carving.ts` | The start screen: the title, the scroll and the banana cursor, all painted in code |
+| `src/ui/gnomes.ts` | The gnomes, sculpted and painted the same way as the monkeys |
+| `src/fonts/enchimp.otf` | The chunky capitals, redrawn from Cinzel by `scripts/pixel-font.mjs` |
+| `src/ui/retro.ts`, `textures.ts` | The PS1 look, painted in code with no art files |
+| `src/ui/music.ts`, `sound.ts` | Songs written as text, and sound effects |
+| `src/voices/` | The recorded sounds, one .wav file each |
+| `src/ui/recordings.ts` | Loads them, and sets the pitch and length of the zap and the gnome |
+| `src/ui/angels.ts` | The heal: the recorded voice with reverb and a choir behind it |
+| `src/main.ts` | Screens and the round loop |
+
+The engine never touches the screen. `step` is a pure function: the same start and the same inputs always
+give the same duel (there is a test for it), which is what online play will need.
+
+## Changing a recorded sound
+
+Replace its file in `src/voices` with another .wav file of the same name. Trim the silence off both ends first.
+
+## Rights
+
+Copyright © 2026 colinbyang. All rights reserved. The code is public so that you can read it, but it is not open source:
+please ask before you copy, change or reuse any of it, including the art and the recordings.
+
+The one exception is the lettering in `src/fonts/enchimp.otf`. It is based on Cinzel and stays under the SIL Open Font License, in `src/fonts/OFL.txt`.
