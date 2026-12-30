@@ -5,7 +5,13 @@ import { METEOR } from '../engine/brawl.ts';
 import { angels } from './angels.ts';
 import { recording, type Recording } from './recordings.ts';
 
-export const sound = { on: true };
+const sound = { on: true, volume: 1 };
+/** How loud the effects are. 1 is as loud as they were made, and 0 is off. */
+export function setEffects(volume: number) {
+  sound.on = volume > 0;
+  sound.volume = volume;
+  if (mixer) mixer.effects.gain.setTargetAtTime(volume, mixer.ctx.currentTime, 0.03);
+}
 
 interface Mixer { ctx: AudioContext; effects: GainNode; music: GainNode }
 let mixer: Mixer | null = null;
@@ -20,6 +26,7 @@ export function getMixer(): Mixer {
   limiter.connect(ctx.destination);
   const effects = ctx.createGain();
   const music = ctx.createGain();
+  effects.gain.value = sound.volume;
   effects.connect(limiter);
   music.connect(limiter);
   mixer = { ctx, effects, music };
@@ -34,6 +41,25 @@ export function makeNoise(ctx: BaseAudioContext): AudioBuffer {
 }
 let noise: AudioBuffer | null = null;
 
+// Recordings come out far louder than sounds made in code. These lists even them out: below 1 is quieter, above 1 is louder.
+const LEVELS = {
+  sfx: {
+    lost: 0.5, dust: 0.5, jetpack: 0.55, jelly: 0.55, burger: 0.55, dive: 0.65, pill: 0.6, smoothie: 0.65, crash: 0.8,
+    bonk: 2.2, dash: 2.2, swing: 2.5, peel: 2, knock: 2, crack: 2, vine: 2, burst: 2, pickup: 1.8, dodge: 1.6, tap: 1.5, block: 1.5, fizzle: 1.4, slip: 1.4,
+  },
+  signature: { orangutan: 0.7, gorilla: 1.8, capuchin: 1.8 },
+  cry: { comet: 0.5, wall: 0.5, meteor: 0.65, heal: 0.65, shield: 0.6, zap: 0.65 },
+  hello: 0.6,
+};
+let level = 1; // of the sound being started right now
+function at<A extends unknown[]>(loud: number, start: (...args: A) => void) {
+  return (...args: A) => { level = loud; start(...args); level = 1; };
+}
+function even<T extends object>(sounds: T, levels: Partial<Record<keyof T, number>>): T {
+  for (const name of Object.keys(levels) as (keyof T)[]) sounds[name] = at(levels[name]!, sounds[name] as () => void) as T[keyof T];
+  return sounds;
+}
+
 function tone(from: number, to: number, seconds: number, type: OscillatorType, delay = 0, volume = 0.09) {
   if (!sound.on) return;
   const { ctx, effects } = getMixer();
@@ -43,7 +69,7 @@ function tone(from: number, to: number, seconds: number, type: OscillatorType, d
   osc.type = type;
   osc.frequency.setValueAtTime(from, start);
   osc.frequency.exponentialRampToValueAtTime(to, start + seconds);
-  gain.gain.setValueAtTime(volume, start);
+  gain.gain.setValueAtTime(volume * level, start);
   gain.gain.exponentialRampToValueAtTime(0.001, start + seconds);
   osc.connect(gain).connect(effects);
   osc.start(start);
@@ -64,7 +90,7 @@ function hiss(from: number, to: number, seconds: number, delay = 0, volume = 0.2
   filter.frequency.setValueAtTime(from, start);
   filter.frequency.exponentialRampToValueAtTime(to, start + seconds);
   const gain = ctx.createGain();
-  gain.gain.setValueAtTime(volume, start);
+  gain.gain.setValueAtTime(volume * level, start);
   gain.gain.exponentialRampToValueAtTime(0.001, start + seconds);
   source.connect(filter).connect(gain).connect(effects);
   source.start(start, Math.random() * 0.5);
@@ -75,7 +101,7 @@ const boom = (delay = 0, volume = 0.5) => { hiss(900, 60, 0.5, delay, volume); t
 
 const SCREAMS: Recording[] = ['death1', 'death2', 'death4'];
 let scream = 0;
-export const sfx = {
+export const sfx = even({
   tap: () => tone(500, 700, 0.07, 'triangle'),
   good: () => { tone(520, 660, 0.12, 'triangle'); tone(780, 980, 0.16, 'triangle', 0.1); },
   count: (last: boolean) => tone(last ? 880 : 440, last ? 880 : 440, last ? 0.35 : 0.14, 'square', 0, 0.07),
@@ -133,7 +159,7 @@ export const sfx = {
   rumble: () => { hiss(220, 60, 1.4, 0, 0.45); tone(60, 40, 1.2, 'sine', 0, 0.1); },
   burger: (near: number) => play('burger', 0.5 * near),
   win: () => [523, 659, 784, 1047, 784, 1047].forEach((f, i) => tone(f, f, 0.22, 'triangle', i * 0.13)),
-};
+}, LEVELS.sfx);
 
 /** Plays a recording. `muffle` is roughly the highest pitch that gets through, in Hz. */
 function play(name: Recording, volume: number, speed = 1, muffle = 0, delay = 0) {
@@ -144,7 +170,7 @@ function play(name: Recording, volume: number, speed = 1, muffle = 0, delay = 0)
   source.buffer = take;
   source.playbackRate.value = speed;
   const gain = ctx.createGain();
-  gain.gain.value = volume;
+  gain.gain.value = volume * level;
   if (muffle) {
     const cover = ctx.createBiquadFilter();
     cover.type = 'lowpass';
@@ -162,8 +188,8 @@ function creak(seconds: number, volume: number) {
   const start = ctx.currentTime + 0.01;
   const master = ctx.createGain();
   master.gain.setValueAtTime(0, start);
-  master.gain.linearRampToValueAtTime(volume, start + 0.06);
-  master.gain.setValueAtTime(volume, start + seconds * 0.9);
+  master.gain.linearRampToValueAtTime(volume * level, start + 0.06);
+  master.gain.setValueAtTime(volume * level, start + seconds * 0.9);
   master.gain.linearRampToValueAtTime(0, start + seconds);
   master.connect(effects);
   const slips = ctx.createOscillator();
@@ -186,16 +212,16 @@ function creak(seconds: number, volume: number) {
 }
 
 /** The shopkeeper: something low and wrong in the dark, and then a very small voice. */
-export function hello() {
+export const hello = at(LEVELS.hello, () => {
   for (const f of [55, 58.3, 82.4]) tone(f, f * 0.94, 1.7, 'sawtooth', 0, 0.05);
   hiss(300, 90, 1.5, 0, 0.16);
   tone(1245, 1240, 1.1, 'sine', 0.05, 0.03);
   tone(1760, 1752, 0.9, 'sine', 0.12, 0.018);
   play('gnome', 0.6, 1, 0, 0.26);
-}
+});
 
 /** What the star sounds like for each monkey. */
-export const signature: Record<Species, (near: number) => void> = {
+export const signature = even<Record<Species, (near: number) => void>>({
   /** A big grunt on the way up. The landing makes its own noise. */
   gorilla: (near) => { tone(90, 210, 0.3, 'sawtooth', 0, 0.12 * near); tone(140, 420, 0.3, 'triangle', 0, 0.14 * near); hiss(400, 2200, 0.3, 0, 0.2 * near, 'bandpass'); },
   /** A vine cracks like a whip, then reels in. */
@@ -206,10 +232,10 @@ export const signature: Record<Species, (near: number) => void> = {
   gibbon: (near) => { hiss(400, 5000, 0.6, 0, 0.25 * near, 'bandpass'); [392, 523, 659, 784].forEach((f, i) => tone(f, f * 1.03, 0.14, 'triangle', i * 0.07, 0.1 * near)); },
   /** A burner being lit. */
   capuchin: (near) => { hiss(300, 2600, 0.8, 0, 0.35 * near, 'bandpass'); tone(110, 330, 0.5, 'sawtooth', 0, 0.06 * near); for (let i = 0; i < 6; i++) hiss(4500, 1500, 0.04, 0.15 + i * 0.09, 0.16 * near); },
-};
+}, LEVELS.signature);
 
 /** What each spell sounds like. `near` runs from 0 to 1; `size` is how big the caster is, with 1 for a chimp. */
-export const cry: Record<Exclude<SpellName, 'special'>, (near: number, size: number) => void> = {
+export const cry = even<Record<Exclude<SpellName, 'special'>, (near: number, size: number) => void>>({
   /** Big monkeys shout lower. */
   comet: (near, size) => {
     play('fireball', 0.45 * near, 1 / size, 3400);
@@ -224,7 +250,7 @@ export const cry: Record<Exclude<SpellName, 'special'>, (near: number, size: num
     const voice = recording('heal');
     if (!voice || !sound.on || near <= 0) return;
     const { ctx, effects } = getMixer();
-    angels(ctx, effects, voice, ctx.currentTime + 0.01, 0.6 * near);
+    angels(ctx, effects, voice, ctx.currentTime + 0.01, 0.6 * near * level);
   },
   /** Shield's up: a quick swell, then a glassy chime that hangs in the air. */
   shield: (near) => {
@@ -237,4 +263,4 @@ export const cry: Record<Exclude<SpellName, 'special'>, (near: number, size: num
   wall: (near) => play('wall', 0.65 * near),
   /** The jetpack's dive, held back so that it ends as the rock lands. */
   meteor: (near) => play('dive', 0.42 * near, 1, 0, Math.max(0, METEOR.ticks / 60 - (recording('dive')?.duration ?? 0))),
-};
+}, LEVELS.cry);

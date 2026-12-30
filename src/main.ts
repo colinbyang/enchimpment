@@ -16,7 +16,7 @@ import { itemIcon, powerIcon } from './ui/icons.ts';
 import { HATS, TEAM, type Hat, type Look } from './ui/monkey.ts';
 import { OnlinePlay, localPlay, type Play } from './ui/plays.ts';
 import { music } from './ui/music.ts';
-import { cry, hello, sfx, signature, sound } from './ui/sound.ts';
+import { cry, hello, setEffects, sfx, signature } from './ui/sound.ts';
 import { loadRecordings } from './ui/recordings.ts';
 import { icon } from './ui/textures.ts';
 import * as THREE from 'three';
@@ -28,7 +28,8 @@ const WORDS = ['SLAP', 'THWACK', 'WHAP', 'BOP', 'KAPOW', 'DONK'];
 const STATS = ['Health', 'Reach', 'Speed', 'Magic'] as const;
 
 // ---- Saved preferences -------------------------------------------------------
-const prefs = { name: '', species: 'chimp' as Species, hat: 'pointy' as Hat, sound: true, music: 0.7, binds: copyBinds(DEFAULTS) };
+const USUAL = 0.7; // how loud the music and the sound effects start out, from 0 to 1
+const prefs = { name: '', species: 'chimp' as Species, hat: 'pointy' as Hat, sound: USUAL, music: USUAL, binds: copyBinds(DEFAULTS) };
 try {
   Object.assign(prefs, JSON.parse(localStorage.getItem('monkey-mayhem-5') ?? '{}'));
 } catch { /* storage is blocked or corrupt: use the defaults */ }
@@ -38,10 +39,12 @@ const myName = () => prefs.name.trim() || 'You';
 rename(prefs.name);
 if (!SPECIES_LIST.includes(prefs.species)) prefs.species = 'chimp';
 if (!HATS.includes(prefs.hat)) prefs.hat = 'pointy';
-sound.on = prefs.sound;
+if (typeof prefs.sound === 'boolean') prefs.sound = prefs.sound ? USUAL : 0; // it used to be only on or off
+for (const v of ['sound', 'music'] as const) prefs[v] = Number.isFinite(prefs[v]) ? Math.min(1, Math.max(0, prefs[v])) : USUAL;
+setEffects(prefs.sound / USUAL);
 music.setVolume(prefs.music);
 function savePrefs() {
-  sound.on = prefs.sound;
+  setEffects(prefs.sound / USUAL);
   music.setVolume(prefs.music);
   try { localStorage.setItem('monkey-mayhem-5', JSON.stringify(prefs)); } catch { /* not saved */ }
 }
@@ -116,14 +119,14 @@ function setUpBinds() {
 
 const TABS = [['monkey', 'Monkey'], ['hat', 'Hat'], ['friends', 'Friends'], ['guide', 'Guide'], ['options', 'Options']] as const;
 
+const slider = (name: 'music' | 'sound', label: string) => `<label class="slider"><span>${label}</span><output></output><input type="range" min="0" max="100" step="5" value="${Math.round(prefs[name] * 100)}" data-volume="${name}"></label>`;
+
 function showTitle(tab = 'monkey') {
   stopMatch();
   music.play('title');
   const SETS = {
     species: SPECIES_LIST.map((s) => [s, BUILDS[s].name] as [Species, string]),
     hat: HATS.map((h) => [h, HAT_NAMES[h]] as [Hat, string]),
-    music: [[0.7, 'On'], [0.3, 'Quiet'], [0, 'Off']] as [number, string][],
-    sound: [[true, 'On'], [false, 'Off']] as [boolean, string][],
   };
   app.className = 'title';
   app.innerHTML = `
@@ -169,8 +172,8 @@ function showTitle(tab = 'monkey') {
       </details>
       </div>
       <div class="page" role="tabpanel" id="page-options" aria-labelledby="tab-options">
-        ${choices('music', 'Music', SETS.music, prefs.music)}
-        ${choices('sound', 'Sound effects', SETS.sound, prefs.sound)}
+        ${slider('music', 'Music')}
+        ${slider('sound', 'Sound effects')}
       <details class="binds"><summary>Controls</summary>
         <p>Pick a box, then press a key or mouse button. Esc cancels.</p>
         <div class="keys">${ACTION_LIST.map((a) => `<span>${ACTIONS[a]}</span>${[0, 1].map((i) => `<button type="button" data-bind="${a}" data-slot="${i}" aria-label="${ACTIONS[a]}, ${i ? 'second' : 'first'} key"></button>`).join('')}`).join('')}</div>
@@ -198,6 +201,13 @@ function showTitle(tab = 'monkey') {
     shareCard();
     if (name === 'species' || name === 'hat') { present(); arena.monkey(0).start('hop', 400); }
   }));
+  app.querySelectorAll<HTMLInputElement>('[data-volume]').forEach((s) => {
+    const name = s.dataset.volume as 'music' | 'sound';
+    const show = () => { s.style.setProperty('--at', `${s.value}%`); s.previousElementSibling!.textContent = Number(s.value) ? `${s.value}%` : 'Off'; };
+    show();
+    s.addEventListener('input', () => { prefs[name] = Number(s.value) / 100; show(); savePrefs(); });
+    if (name === 'sound') s.addEventListener('change', () => sfx.bonk(1)); // a slap, to hear how loud it is now
+  });
   // Up and down move the banana within a list.
   app.querySelectorAll<HTMLElement>('.picks fieldset').forEach((list) => list.addEventListener('keydown', (e) => {
     const way = { ArrowUp: -1, ArrowDown: 1 }[e.key];
@@ -434,7 +444,8 @@ function openStage(title: string) {
     $('#mute').setAttribute('aria-label', prefs.music > 0 ? 'Turn music off' : 'Turn music on');
   };
   showMute();
-  $('#mute').addEventListener('click', () => { prefs.music = prefs.music > 0 ? 0 : 0.7; savePrefs(); showMute(); });
+  let before = prefs.music || USUAL;
+  $('#mute').addEventListener('click', () => { if (prefs.music > 0) { before = prefs.music; prefs.music = 0; } else prefs.music = before; savePrefs(); showMute(); });
 }
 const card = (id: number) => $(`.player[data-id="${id}"]`);
 const banner = (text: string) => { $('.banner').textContent = text; };

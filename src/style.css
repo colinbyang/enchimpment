@@ -78,8 +78,8 @@ svg circle { fill: #fff; }
 }
 .scroll::before, .scroll::after { content: ''; position: absolute; left: -22px; right: -22px; height: 48px; border: solid transparent; border-width: 0 28px; border-image: var(--roll) 0 14 fill / 0 28px stretch; pointer-events: none; }
 .scroll::before { bottom: calc(100% - 12px); } .scroll::after { top: calc(100% - 12px); }
-.scroll button, .scroll legend, .scroll summary, .scroll .name { font-family: var(--head); font-weight: 400; font-size: 22px; line-height: 1; text-transform: uppercase; }
-.scroll legend, .scroll summary, .scroll .name { color: var(--brass); text-shadow: 2px 2px 0 #000; }
+.scroll button, .scroll legend, .scroll summary, .scroll .name, .scroll .slider span { font-family: var(--head); font-weight: 400; font-size: 22px; line-height: 1; text-transform: uppercase; }
+.scroll legend, .scroll summary, .scroll .name, .slider span { color: var(--brass); text-shadow: 2px 2px 0 #000; }
 .scroll button { min-height: 40px; padding: 6px 14px; color: #e8dcc4; text-shadow: 2px 2px 0 #000; background: linear-gradient(#3b3026 50%, #2a211a 50%); border: 2px solid #7d6238; }
 .scroll button:hover:not(:disabled, [aria-pressed='true']) { background: linear-gradient(#4c3e30 50%, #362b21 50%); color: #fff; }
 .scroll button:focus-visible, .scroll input:focus-visible, .scroll summary:focus-visible { outline: 2px solid var(--brass); outline-offset: 2px; }
@@ -92,6 +92,14 @@ svg circle { fill: #fff; }
 .scroll .name { display: grid; grid-template-columns: auto 1fr; gap: 16px; align-items: center; }
 .scroll input { font: 24px 'VT323', monospace; width: 100%; min-height: 40px; padding: 4px 12px; color: #fff; background: #120d09; border: 2px solid #7d6238; caret-color: var(--brass); cursor: inherit; }
 .scroll input::placeholder { color: #8d7f6c; }
+/* Volume: a groove that fills with gold, and a banana to drag. */
+.slider { display: grid; grid-template-columns: 1fr auto; align-items: center; color: var(--brass); text-shadow: 2px 2px 0 #000; }
+.slider output { color: var(--ink); font-size: 24px; }
+.scroll .slider input { grid-column: 1 / -1; appearance: none; height: 40px; padding: 0; border: 0; background: none; cursor: var(--cursor-hot) 4 2, pointer; touch-action: pan-y; }
+.slider input::-webkit-slider-runnable-track { height: 12px; border: 2px solid #7d6238; background: linear-gradient(var(--brass) 0 0) 0 / var(--at) 100% no-repeat #120d09; }
+.slider input::-moz-range-track { height: 8px; border: 2px solid #7d6238; background: linear-gradient(var(--brass) 0 0) 0 / var(--at) 100% no-repeat #120d09; }
+.slider input::-webkit-slider-thumb { appearance: none; width: 36px; height: 36px; margin-top: -14px; background: var(--banana) center / 100% no-repeat; }
+.slider input::-moz-range-thumb { width: 36px; height: 36px; border: 0; border-radius: 0; background: var(--banana) center / 100% no-repeat; }
 /* The lists are plain words, like a page of quests. */
 .picks .row { display: grid; gap: 0; }
 .scroll .picks [data-set] { position: relative; min-height: 34px; padding: 4px 8px 4px 46px; text-align: left; font: 26px/1 'VT323', monospace; text-transform: none; color: var(--green); background: none; border: 0; text-shadow: 2px 2px 0 #000; }
