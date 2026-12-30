@@ -72,6 +72,7 @@ function hiss(from: number, to: number, seconds: number, delay = 0, volume = 0.2
 
 const boom = (delay = 0, volume = 0.5) => { hiss(900, 60, 0.5, delay, volume); tone(130, 35, 0.4, 'sine', delay, volume * 0.6); };
 
+const SCREAMS: Recording[] = ['death1', 'death2', 'death4'];
 let scream = 0;
 export const sfx = {
   tap: () => tone(500, 700, 0.07, 'triangle'),
@@ -86,8 +87,8 @@ export const sfx = {
   },
   dash: () => { hiss(500, 3200, 0.2, 0, 0.2, 'bandpass'); tone(190, 420, 0.13, 'triangle', 0, 0.07); },
   dodge: () => { tone(900, 1500, 0.1, 'sine', 0, 0.08); tone(1350, 2100, 0.12, 'sine', 0.06, 0.06); },
-  /** One of four death screams, never the same one twice in a row. */
-  lost: () => { scream = (scream + 1 + Math.floor(Math.random() * 3)) % 4; play(`death${scream + 1}` as Recording, 0.28); },
+  /** One of three death screams, never the same one twice in a row. */
+  lost: () => { scream = (scream + 1 + Math.floor(Math.random() * 2)) % SCREAMS.length; play(SCREAMS[scream], 0.28); },
   fizzle: () => { hiss(3000, 500, 0.25, 0, 0.12, 'highpass'); tone(260, 120, 0.2, 'triangle', 0, 0.06); },
   block: () => { tone(1300, 900, 0.25, 'triangle', 0, 0.1); tone(1950, 1500, 0.3, 'sine', 0.02, 0.07); },
   slip: () => tone(900, 180, 0.35, 'sine'),

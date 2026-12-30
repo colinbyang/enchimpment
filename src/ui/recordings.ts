@@ -1,6 +1,6 @@
 // The recorded sounds in src/voices. They are trimmed and equally loud; everything else that is done to them happens here or in sound.ts.
 
-export const RECORDINGS = ['fireball', 'zap', 'heal', 'wall', 'gnome', 'burger', 'launch', 'dive', 'dust', 'jelly', 'death1', 'death2', 'death3', 'death4'] as const;
+export const RECORDINGS = ['fireball', 'zap', 'heal', 'wall', 'gnome', 'burger', 'launch', 'dive', 'dust', 'jelly', 'death1', 'death2', 'death4'] as const;
 export type Recording = (typeof RECORDINGS)[number];
 
 /** How much higher a recording sounds, and how long it takes compared with the original. */
