@@ -5,18 +5,21 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc && vite build",
+    "build": "tsc && tsc -p src/server && vite build",
     "test": "node --test \"tests/*.test.ts\"",
     "balance": "node scripts/balance.ts"
   },
   "devDependencies": {
+    "@cloudflare/vite-plugin": "^1.72.4",
+    "@cloudflare/workers-types": "^5.20261227.1",
     "@fontsource/cinzel": "^6.0.0",
     "@types/node": "^26.6.12",
     "@types/three": "^0.188.0",
     "opentype.js": "^2.0.2",
     "typescript": "^7.1.2",
     "vite": "^8.4.6",
-    "wawoff2": "^2.0.1"
+    "wawoff2": "^2.0.1",
+    "wrangler": "^4.177.0"
   },
   "dependencies": {
     "@fontsource/press-start-2p": "^6.0.0",

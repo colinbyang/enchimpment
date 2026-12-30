@@ -1,28 +1,28 @@
 import '@fontsource/vt323/latin-400.css';
 import '@fontsource/press-start-2p/latin-400.css';
 import './style.css';
-import { BURGER, DASH, DUST, FIRE, IDLE, JELLY, MANA, MOG, TICKS, WALL, atShop, reachOf, roundPoints, startBrawl, step, type BrawlEvent, type BrawlState, type Fighter, type Stats, treeInReach } from './engine/brawl.ts';
-import { Bot } from './engine/bot.ts';
+import { BURGER, DASH, DUST, FIRE, JELLY, MANA, MOG, TICKS, WALL, atShop, reachOf, roundPoints, startBrawl, type BrawlEvent, type BrawlState, type Fighter, type Stats, treeInReach } from './engine/brawl.ts';
 import { BUILDS, SPECIES_LIST, type Species } from './engine/builds.ts';
 import { makeRandom } from './engine/rng.ts';
 import { ITEMS, ITEM_LIST, POWERS, POWER_LIST, canMake, priceOf, type PowerName } from './engine/shop.ts';
 import { SPELLS, SPELL_LIST, outline, type SpellName } from './engine/spells.ts';
+import { Link, makeRoom } from './net/link.ts';
+import { BOT_NAMES, CODE_LENGTH, ROUNDS, cleanCard, cleanCode, cleanName, isCode, type FromRoom, type MatchEnd, type Refusal, type RoomInfo, type RoundEnd, type RoundStart } from './net/protocol.ts';
 import { Arena, TILT } from './ui/arena.ts';
 import { ACTIONS, ACTION_LIST, DEFAULTS, allowed, copyBinds, label, readBinds, rebind, spoken, type Action } from './ui/binds.ts';
 import { carve } from './ui/carving.ts';
 import { Controls } from './ui/controls.ts';
 import { itemIcon, powerIcon } from './ui/icons.ts';
 import { HATS, TEAM, type Hat, type Look } from './ui/monkey.ts';
+import { OnlinePlay, localPlay, type Play } from './ui/plays.ts';
 import { music } from './ui/music.ts';
 import { cry, hello, sfx, sound } from './ui/sound.ts';
 import { loadRecordings } from './ui/recordings.ts';
 import { icon } from './ui/textures.ts';
 import * as THREE from 'three';
 
-const YOU = 0;
-const ROUNDS = 5;
-const NAMES = ['You', 'Bongo', 'Peaches', 'Dr. Ook'];
-const DUMMIES = ['You', 'Dummy', 'Big Dummy'];
+let you = 0;               // which monkey is yours in this match
+let names: string[] = []; // and what everyone is called
 const HAT_NAMES: Record<Hat, string> = { pointy: 'Pointy', crooked: 'Crooked', wide: 'Wide', hood: 'Hood', helmet: 'Fishbowl' };
 const WORDS = ['SLAP', 'THWACK', 'WHAP', 'BOP', 'KAPOW', 'DONK'];
 const STATS = ['Health', 'Reach', 'Speed', 'Magic'] as const;
@@ -33,12 +33,8 @@ try {
   Object.assign(prefs, JSON.parse(localStorage.getItem('monkey-mayhem-5') ?? '{}'));
 } catch { /* storage is blocked or corrupt: use the defaults */ }
 prefs.binds = readBinds(prefs.binds);
-/** Names end up inside the page's HTML, so nothing that could be read as a tag gets through. */
-const cleanName = (name: unknown) => String(name ?? '').replace(/[<>&"]/g, '').slice(0, 12);
-function rename(name: unknown) {
-  prefs.name = cleanName(name);
-  NAMES[YOU] = DUMMIES[YOU] = prefs.name.trim() || 'You';
-}
+const rename = (name: unknown) => { prefs.name = cleanName(name); };
+const myName = () => prefs.name.trim() || 'You';
 rename(prefs.name);
 if (!SPECIES_LIST.includes(prefs.species)) prefs.species = 'chimp';
 if (!HATS.includes(prefs.hat)) prefs.hat = 'pointy';
@@ -116,9 +112,9 @@ function setUpBinds() {
   $('#usual').addEventListener('click', () => { prefs.binds = copyBinds(DEFAULTS); savePrefs(); sfx.tap(); show(); });
 }
 
-const TABS = [['monkey', 'Monkey'], ['hat', 'Hat'], ['guide', 'Guide'], ['options', 'Options']] as const;
+const TABS = [['monkey', 'Monkey'], ['hat', 'Hat'], ['friends', 'Friends'], ['guide', 'Guide'], ['options', 'Options']] as const;
 
-function showTitle() {
+function showTitle(tab = 'monkey') {
   stopMatch();
   music.play('title');
   const SETS = {
@@ -141,6 +137,7 @@ function showTitle() {
       <div class="page picks" role="tabpanel" id="page-hat" aria-labelledby="tab-hat">
       ${choices('hat', 'Pick a hat', SETS.hat, prefs.hat)}
       </div>
+      <div class="page" role="tabpanel" id="page-friends" aria-labelledby="tab-friends"></div>
       <div class="page" role="tabpanel" id="page-guide" aria-labelledby="tab-guide">
       <details name="guide"><summary>How to play</summary>
         <ol>
@@ -175,7 +172,7 @@ function showTitle() {
         <button type="button" id="usual">Back to the usual keys</button>
       </details>
       </div>
-      <div class="row start"><button type="button" class="primary" id="play">Play</button><button type="button" id="practice">Practice</button></div>
+      <div class="row start"></div>
     </section>`;
   const present = () => {
     arena.setMonkeys([{ species: prefs.species, hat: prefs.hat }]);
@@ -192,6 +189,7 @@ function showTitle() {
     app.querySelectorAll(`[data-set="${name}"]`).forEach((o) => o.setAttribute('aria-pressed', String(o === b)));
     savePrefs();
     sfx.tap();
+    shareCard();
     if (name === 'species' || name === 'hat') { present(); arena.monkey(0).start('hop', 400); }
   }));
   // Up and down move the banana within a list.
@@ -209,14 +207,13 @@ function showTitle() {
     $(`#tab-${tab}`).setAttribute('aria-selected', String(tab === id));
   });
   app.querySelectorAll<HTMLElement>('[data-tab]').forEach((b) => b.addEventListener('click', () => { open(b.dataset.tab!); sfx.tap(); }));
-  open('monkey');
+  open(tab);
   const name = $<HTMLInputElement>('#name');
   name.value = prefs.name;
-  name.addEventListener('input', () => { rename(name.value); if (name.value !== prefs.name) name.value = prefs.name; savePrefs(); });
+  name.addEventListener('input', () => { rename(name.value); if (name.value !== prefs.name) name.value = prefs.name; savePrefs(); shareCard(); });
   name.addEventListener('keydown', (e) => { if (e.key === 'Enter') name.blur(); });
   setUpBinds();
-  $('#play').addEventListener('click', () => startMatch(runMatch));
-  $('#practice').addEventListener('click', () => startMatch(runPractice));
+  showFriends();
   measure = () => {
     const box = $('.window').getBoundingClientRect();
     const title = $('h1').getBoundingClientRect();
@@ -225,6 +222,151 @@ function showTitle() {
       : { top: title.bottom, bottom: Math.max(0, innerHeight - box.top), left: 0, right: 0 });
   };
   measure();
+}
+
+// ---- Playing with friends ------------------------------------------------------
+let link: Link | null = null;      // the line to a room
+let room: RoomInfo | null = null;  // who is in it
+let online: OnlinePlay | null = null;
+let notice = '';                   // what went wrong last time
+const WHY: Record<Refusal | 'offline', string> = {
+  missing: 'There is no room with that code. Ask for a new one.', full: 'That room is full.', idle: 'The room fell asleep because nobody did anything.',
+  replaced: 'You joined from another tab.', offline: 'The connection was lost.',
+};
+const invite = (code: string) => `${location.origin}/?room=${code}`;
+const myCard = () => cleanCard({ name: myName() === 'You' ? 'Monkey' : myName(), species: prefs.species, hat: prefs.hat });
+let sharing: ReturnType<typeof setTimeout> | undefined;
+/** Tells the room about a new name, monkey or hat, but not at every letter. */
+function shareCard() { clearTimeout(sharing); sharing = setTimeout(() => link?.send({ t: 'card', card: myCard() }), 250); }
+
+function enterRoom(code: string) {
+  leaveRoom();
+  notice = '';
+  history.replaceState(null, '', `?room=${code}`);
+  link = new Link(code, myCard, hearRoom, (why) => {
+    if (why === 'wobble') {
+      if (app.className === 'match') banner('Reconnecting...');
+      else if (!room) { notice = 'Looking for the room...'; showFriends(); }
+      return;
+    }
+    leaveRoom();
+    notice = WHY[why];
+    showTitle('friends');
+  });
+  showFriends();
+}
+function leaveRoom() {
+  link?.close();
+  link = room = online = null;
+  you = 0;
+  if (location.search) history.replaceState(null, '', location.pathname);
+}
+async function openRoom() {
+  notice = 'Making a room...';
+  showFriends();
+  try { enterRoom(await makeRoom()); } catch { notice = 'The rooms cannot be reached right now. Try again in a moment.'; showFriends(); }
+}
+
+function hearRoom(m: FromRoom) {
+  switch (m.t) {
+    case 'room': {
+      const came = room && m.members.length > room.members.length;
+      room = m;
+      notice = '';
+      if (came && app.className === 'title') sfx.good();
+      showFriends();
+      return;
+    }
+    case 'round': startMatch((signal) => runOnlineRound(m, signal)); return;
+    case 'snap': online?.receive(m); return;
+    case 'end': startMatch((signal) => showOnlineScores(m, signal)); return;
+    case 'final': finishOnline(m); return;
+  }
+}
+
+/** Fills in the Friends page and the buttons under it: a way into a room, or the room you are in. */
+function showFriends() {
+  if (app.className !== 'title') return;
+  const page = $('#page-friends');
+  const typed = page.querySelector('input')?.value ?? '';
+  const start = $('.start');
+  if (!link) {
+    page.innerHTML = `
+      <p>Make a room, then send your friends the link or the code. Up to four monkeys fit.</p>
+      <button type="button" id="make">Make a room</button>
+      <form class="join"><label for="code">Got a code?</label><input id="code" maxlength="${CODE_LENGTH + 2}" placeholder="${'?'.repeat(CODE_LENGTH)}" autocomplete="off" autocapitalize="characters" spellcheck="false"><button>Join</button></form>
+      <p class="notice" role="status">${notice}</p>`;
+    const code = $<HTMLInputElement>('#code');
+    code.value = typed;
+    code.addEventListener('input', () => { const clean = cleanCode(code.value); if (clean !== code.value) code.value = clean; });
+    $('.join').addEventListener('submit', (e) => {
+      e.preventDefault();
+      sfx.tap();
+      if (isCode(code.value)) enterRoom(code.value);
+      else { notice = `A code has ${CODE_LENGTH} letters.`; showFriends(); $('#code').focus(); }
+    });
+    $('#make').addEventListener('click', () => { sfx.tap(); void openRoom(); });
+    start.innerHTML = '<button type="button" class="primary" id="play">Play</button><button type="button" id="practice">Practice</button>';
+    $('#play').addEventListener('click', () => startMatch(runMatch));
+    $('#practice').addEventListener('click', () => startMatch(runPractice));
+    return;
+  }
+  const me = room?.members.find((m) => m.id === room!.you);
+  const free = 4 - (room?.members.length ?? 4);
+  page.innerHTML = !room ? `<p class="notice" role="status">${notice || 'Knocking on the door...'}</p>` : `
+    <div class="code"><span>Room code</span><b>${room.code}</b><button type="button" id="copy">Copy link</button></div>
+    <ul class="members">${room.members.map((m, i) => `<li style="--team:${TEAM[i]}"${m.here ? '' : ' class="away"'}><b>${cleanName(m.name)}</b><small>${m.id === room!.you ? 'You, ' : ''}${BUILDS[m.species].name}${m.host ? ', host' : ''}${m.here ? '' : ', away'}</small></li>`).join('')}${'<li class="free"><b>Empty</b></li>'.repeat(free)}</ul>
+    ${me?.host ? `<button type="button" id="bots" aria-pressed="${room.bots}">Bots in empty places: ${room.bots ? 'on' : 'off'}</button>` : ''}
+    <p class="notice" role="status">${notice || (room.busy ? 'They are in the middle of a match. You are in the next one.' : me?.host ? room.members.length < 2 && !room.bots ? 'You need one more monkey.' : 'Start when everyone is here.' : 'The host starts the match.')}</p>`;
+  if (room) {
+    const { code, bots } = room;
+    $('#copy').addEventListener('click', async () => {
+      sfx.tap();
+      try {
+        if (navigator.share && matchMedia('(pointer: coarse)').matches) await navigator.share({ title: 'Enchimpment', text: `Come fight me as a monkey. Room ${code}`, url: invite(code) });
+        else { await navigator.clipboard.writeText(invite(code)); $('#copy').textContent = 'Copied!'; }
+      } catch (error) { if ((error as Error).name !== 'AbortError') { notice = `Send them this: ${invite(code)}`; showFriends(); notice = ''; } }
+    });
+    page.querySelector('#bots')?.addEventListener('click', () => { sfx.tap(); link?.send({ t: 'bots', on: !bots }); });
+  }
+  const ready = !!room && !room.busy && (room.bots || room.members.length > 1);
+  start.innerHTML = `<button type="button" class="primary" id="play"${me?.host && ready ? '' : ' disabled'}>${me && !me.host ? 'Wait' : 'Start'}</button><button type="button" id="leave">Leave</button>`;
+  $('#play').addEventListener('click', () => { sfx.tap(); link?.send({ t: 'start' }); });
+  $('#leave').addEventListener('click', () => { sfx.tap(); leaveRoom(); showFriends(); });
+}
+
+let lineup: Look[] = []; // who fights in the online match
+async function runOnlineRound(m: RoundStart, signal: AbortSignal) {
+  you = m.seat;
+  names = m.cards.map((c) => cleanName(c.name));
+  lineup = m.cards;
+  const play = new OnlinePlay(lineup.map((l) => l.species), you, (list) => link?.send({ t: 'in', list }));
+  online = play;
+  openStage(`Round ${m.round} of ${ROUNDS}`);
+  showScore(m.score);
+  lineUp(lineup);
+  await brawl(play, false, m.running ? 'none' : 'count', signal);
+}
+async function showOnlineScores(m: RoundEnd, signal: AbortSignal) {
+  online = null;
+  showScore(m.score);
+  lineUp(lineup);
+  const box = showRound(m.winner, m.gained, lineup, m.round);
+  const next = box.querySelector('button')!;
+  const host = room?.members.find((o) => o.host)?.id === room?.you;
+  next.disabled = !host;
+  next.addEventListener('click', () => link?.send({ t: 'next' }));
+  signal.addEventListener('abort', () => box.remove(), { once: true });
+  const text = next.textContent!;
+  for (let left = Math.round(m.next / 1000); left > 0; left--) {
+    next.textContent = `${text} (${left})`;
+    await wait(1000, signal);
+  }
+}
+function finishOnline(m: MatchEnd) {
+  stopMatch();
+  online = null;
+  showResults(m.score, m.totals, lineup);
 }
 
 // ---- A match -----------------------------------------------------------------
@@ -260,7 +402,7 @@ function makeRoomFor(box: HTMLElement) {
 }
 
 /** Builds the screen for a fight: your health and mana, the scores, the spellbook, a crystal ball, and buttons for thumbs. */
-function openStage(names: string[], title: string) {
+function openStage(title: string) {
   app.className = 'match';
   app.innerHTML = `
     <div id="touch" aria-hidden="true"></div>
@@ -280,7 +422,7 @@ function openStage(names: string[], title: string) {
     <p class="banner" aria-live="polite"></p>
     <div id="knob" hidden><i></i></div>
     <div class="thumbs" hidden><button type="button" id="dash">DASH</button><button type="button" id="swing">SWING</button><button type="button" id="slap" class="primary">SLAP</button></div>`;
-  $('#quit').addEventListener('click', showTitle);
+  $('#quit').addEventListener('click', () => { leaveRoom(); showTitle(); });
   const showMute = () => {
     $('#mute').innerHTML = icon(prefs.music > 0 ? '🎵' : '🔇');
     $('#mute').setAttribute('aria-label', prefs.music > 0 ? 'Turn music off' : 'Turn music on');
@@ -296,9 +438,10 @@ function wholeArena() {
   const book = $('.book').getBoundingClientRect();
   arena.setInsets(innerWidth >= 800 ? { top: 30, bottom: 14, left: book.right, right: 14 } : { top, bottom: innerHeight - book.top, left: 6, right: 6 });
 }
+const showScore = (score: number[]) => score.forEach((s, id) => { card(id).querySelector('.points')!.textContent = String(s); });
 function lineUp(looks: Look[], practice = false) {
   for (const p of app.querySelectorAll('.player')) p.classList.remove('ghost');
-  arena.setMonkeys(looks, practice ? DUMMIES : NAMES);
+  arena.setMonkeys(looks, names, you);
   const start = startBrawl(looks.map((l) => l.species), practice);
   arena.show(start, start, 0);
   measure = wholeArena;
@@ -310,34 +453,23 @@ async function runMatch(signal: AbortSignal) {
   const others = SPECIES_LIST.filter((s) => s !== prefs.species).map((s) => ({ s, k: random() })).sort((a, b) => a.k - b.k).slice(0, 3);
   const looks: Look[] = [{ species: prefs.species, hat: prefs.hat },
     ...others.map(({ s }, i) => ({ species: s, hat: HATS[(HATS.indexOf(prefs.hat) + i + 1) % HATS.length] }))];
-  const score = NAMES.map(() => 0);
-  const totals: Stats[] = NAMES.map(() => ({ knockouts: 0, damage: 0, magic: 0, swings: 0, haunts: 0, burnt: 0, crafts: 0 }));
-  openStage(NAMES, '');
-  const showScore = () => score.forEach((s, id) => { card(id).querySelector('.points')!.textContent = String(s); });
-  showScore();
+  names = [myName(), ...BOT_NAMES.slice(0, 3)];
+  const score = names.map(() => 0);
+  const totals: Stats[] = names.map(() => ({ knockouts: 0, damage: 0, magic: 0, swings: 0, haunts: 0, burnt: 0, crafts: 0 }));
+  openStage('');
+  showScore(score);
 
   for (let round = 1; round <= ROUNDS; round++) {
     $('h2').textContent = `Round ${round} of ${ROUNDS}`;
     for (const part of ['.book', '.vitals', '.ball']) $(part).hidden = false;
     lineUp(looks);
-    const end = await brawl(looks, false, random, signal);
+    const end = await brawl(localPlay(looks.map((l) => l.species), false, random), false, 'count', signal);
     end.fighters.forEach((f) => { for (const key of Object.keys(totals[f.id]) as (keyof Stats)[]) totals[f.id][key] += f.stats[key]; });
     const gained = roundPoints(end);
     gained.forEach((p, id) => { score[id] += p; });
-    showScore();
-
-    sfx.win();
-    banner(`${end.winner === YOU ? 'You win' : `${NAMES[end.winner]} wins`} the round!`);
+    showScore(score);
     if (end.fighters[end.winner].out) lineUp(looks); // both went at once, and nobody should cheer as a ghost
-    celebrate(end.winner);
-    const box = document.createElement('section');
-    box.className = 'result window';
-    box.innerHTML = `
-      <ul>${gained.map((p, id) => ({ p, id })).sort((a, b) => b.p - a.p).map(({ p, id }) => `
-        <li style="--team:${TEAM[id]}"><span><b>${NAMES[id]}</b><small>${BUILDS[looks[id].species].name}</small></span><em>+${p}</em></li>`).join('')}</ul>
-      <button type="button" class="primary">${round < ROUNDS ? 'Next round' : 'See who won'}</button>`;
-    app.append(box);
-    makeRoomFor(box);
+    const box = showRound(end.winner, gained, looks, round);
     const next = box.querySelector('button')!;
     next.focus();
     await new Promise<void>((resolve, reject) => {
@@ -349,12 +481,29 @@ async function runMatch(signal: AbortSignal) {
   showResults(score, totals, looks);
 }
 
+/** The winner dances beside the points of this round. */
+function showRound(winner: number, gained: number[], looks: Look[], round: number): HTMLElement {
+  sfx.win();
+  banner(`${winner === you ? 'You win' : `${names[winner]} wins`} the round!`);
+  celebrate(winner);
+  const box = document.createElement('section');
+  box.className = 'result window';
+  box.innerHTML = `
+    <ul>${gained.map((p, id) => ({ p, id })).sort((a, b) => b.p - a.p).map(({ p, id }) => `
+      <li style="--team:${TEAM[id]}"><span><b>${names[id]}</b><small>${BUILDS[looks[id].species].name}</small></span><em>+${p}</em></li>`).join('')}</ul>
+    <button type="button" class="primary">${round < ROUNDS ? 'Next round' : 'See who won'}</button>`;
+  app.append(box);
+  makeRoomFor(box);
+  return box;
+}
+
 /** An endless duel with two monkeys who just stand there. */
 async function runPractice(signal: AbortSignal) {
   const looks: Look[] = [{ species: prefs.species, hat: prefs.hat }, { species: 'chimp', hat: 'crooked' }, { species: 'gorilla', hat: 'wide' }];
-  openStage(DUMMIES, 'Practice');
+  names = [myName(), 'Dummy', 'Big Dummy'];
+  openStage('Practice');
   lineUp(looks, true);
-  await brawl(looks, true, Math.random, signal);
+  await brawl(localPlay(looks.map((l) => l.species), true, Math.random), true, 'none', signal);
 }
 
 function celebrate(winner: number) {
@@ -401,12 +550,9 @@ function showBag(me: Fighter) {
   }
 }
 
-/** Plays one brawl in real time and returns how it ended. */
-async function brawl(looks: Look[], practice: boolean, random: () => number, signal: AbortSignal): Promise<BrawlState> {
-  let state = startBrawl(looks.map((l) => l.species), practice);
-  let old = state;
-  const bots = looks.map((_, id) => new Bot(id, random));
-  if (import.meta.env.DEV) Object.assign(window, { peek: () => state }); // the same, for the duel
+/** Shows one brawl in real time and returns how it ended. */
+async function brawl(play: Play, practice: boolean, opening: 'count' | 'none', signal: AbortSignal): Promise<BrawlState> {
+  if (import.meta.env.DEV) Object.assign(window, { peek: () => play.state }); // the same, for the duel
   const fight = new AbortController(); // stops the controls when the brawl ends
   const live = AbortSignal.any([signal, fight.signal]);
   const book = $('.book');
@@ -418,8 +564,8 @@ async function brawl(looks: Look[], practice: boolean, random: () => number, sig
     $('#ink').style.setProperty('--c', spell ? SPELLS[spell].color : '#ffffff');
     if (!done) return;
     setTimeout(() => { book.querySelector('.lit')?.classList.remove('lit'); ball.classList.remove('lit'); }, 700);
-    if (!spell && !state.fighters[YOU].out) {
-      const me = state.fighters[YOU];
+    if (!spell && !play.state.fighters[you].out) {
+      const me = play.state.fighters[you];
       sfx.fizzle();
       arena.pop(me.x, 1.7, me.z, '???');
     }
@@ -433,9 +579,9 @@ async function brawl(looks: Look[], practice: boolean, random: () => number, sig
   $('.thumbs').classList.remove('ghost');
   let swings = 0; // the hint about trees goes away once you have done it a few times
   music.play(practice ? 'draw' : 'match');
-  arena.show(old, state, 0);
+  arena.show(play.state, play.state, 0);
   measure();
-  if (!practice) for (const n of ['3', '2', '1']) {
+  if (opening === 'count') for (const n of ['3', '2', '1']) {
     banner(n);
     sfx.count(false);
     await wait(700, signal);
@@ -446,34 +592,30 @@ async function brawl(looks: Look[], practice: boolean, random: () => number, sig
 
   await new Promise<void>((resolve, reject) => {
     let last = performance.now();
-    let owed = 0;   // time the simulation still has to catch up on
-    let freeze = 0; // a tiny pause on big hits, which makes them feel heavy
-    let shopping = atShop(state.fighters[YOU]); // rounds start beside a hut, which is no reason for a chat
+    const jets = play.state.fighters.map((f) => f.jet);
+    let shopping = atShop(play.state.fighters[you]); // rounds start beside a hut, which is no reason for a chat
     let greeted = -9999;
     let after = 0;  // time since the brawl ended
     const frame = (now: number) => {
       if (signal.aborted) return reject(signal.reason);
       const dt = Math.min(100, now - last);
       last = now;
-      if (freeze > 0) freeze -= dt;
-      else owed += dt * (state.over ? 0.3 : 1); // slow motion for the final blow
-      while (owed >= 1000 / 60) {
-        owed -= 1000 / 60;
-        old = state;
-        const result = step(state, bots.map((bot, id) => (id === YOU ? controls.read() : practice ? IDLE : bot.decide(state))));
-        state = result.state;
-        for (const f of state.fighters) if (f.jet === 'drop' && f.jetAt === 0) { // somebody just started diving; far-off ones are quiet
-          const at = state.fighters[YOU];
-          sfx.dive(f.id === YOU ? 1 : Math.max(0.12, 1 - Math.hypot(f.x - at.x, f.z - at.z) / 10));
+      const events = play.advance(dt, () => controls.read());
+      const { state } = play;
+      for (const f of state.fighters) {
+        if (f.jet === 'drop' && jets[f.id] !== 'drop') { // somebody just started diving; far-off ones are quiet
+          const at = state.fighters[you];
+          sfx.dive(f.id === you ? 1 : Math.max(0.12, 1 - Math.hypot(f.x - at.x, f.z - at.z) / 10));
         }
-        for (const event of result.events) {
-          freeze = Math.max(freeze, react(event, state, signal));
-          if (event.type === 'swing' && event.id === YOU) swings++;
-        }
+        jets[f.id] = f.jet;
       }
-      arena.show(old, state, owed / (1000 / 60));
+      for (const event of events) {
+        play.freeze(react(event, state, signal));
+        if (event.type === 'swing' && event.id === you) swings++;
+      }
+      arena.show(...play.view());
       state.fighters.forEach((f) => card(f.id).style.setProperty('--full', String(f.health / BUILDS[f.species].health)));
-      const me = state.fighters[YOU];
+      const me = state.fighters[you];
       $('#dash').style.setProperty('--charge', String(1 - me.rest / DASH.rest));
       fill('.health', me.health, BUILDS[me.species].health);
       fill('.mana', me.mana, MANA);
@@ -512,7 +654,7 @@ async function brawl(looks: Look[], practice: boolean, random: () => number, sig
     $('.thumbs')?.setAttribute('hidden', '');
     $('#knob')?.setAttribute('hidden', '');
   });
-  return state;
+  return play.state;
 }
 
 /** Shows and sounds out one event. Returns how long to freeze, in milliseconds. */
@@ -520,7 +662,7 @@ function react(event: BrawlEvent, state: BrawlState, signal: AbortSignal): numbe
   const f = 'id' in event ? state.fighters[event.id] : null;
   const at = f ? new THREE.Vector3(f.x, f.y, f.z) : new THREE.Vector3();
   const say = (text: string, kind = '') => arena.pop(at.x, at.y + 1.5, at.z, text, kind);
-  const mine = f?.id === YOU || ('by' in event && event.by === YOU);
+  const mine = f?.id === you || ('by' in event && event.by === you);
   switch (event.type) {
     case 'slap': {
       const build = BUILDS[f!.species];
@@ -531,9 +673,9 @@ function react(event: BrawlEvent, state: BrawlState, signal: AbortSignal): numbe
     case 'swing': sfx.vine(); if (mine) say('WHEE'); return 0;
     case 'fling': sfx.dash(); arena.fx.dash(at, f!.facing, TEAM[event.id]); return 0;
     case 'healed': return 0;
-    case 'fizzle': if (event.id === YOU) { sfx.fizzle(); say(event.why === 'mana' ? 'NO MANA' : event.why === 'rest' ? 'NOT YET' : event.why === 'full' ? 'TOO FULL' : event.why === 'healthy' ? 'ALREADY HEALTHY' : 'NEED MORE STUFF', event.why === 'items' ? 'small' : ''); } return 0;
+    case 'fizzle': if (event.id === you) { sfx.fizzle(); say(event.why === 'mana' ? 'NO MANA' : event.why === 'rest' ? 'NOT YET' : event.why === 'full' ? 'TOO FULL' : event.why === 'healthy' ? 'ALREADY HEALTHY' : 'NEED MORE STUFF', event.why === 'items' ? 'small' : ''); } return 0;
     case 'pickup':
-      if (event.id !== YOU) return 0;
+      if (event.id !== you) return 0;
       sfx.pickup(f!.bag[event.kind]);
       say(`+1 ${event.kind.toUpperCase()}`, 'small');
       $(`[data-item="${event.kind}"]`).animate([{ transform: 'scale(1.5)' }, { transform: 'none' }], 250);
@@ -541,7 +683,7 @@ function react(event: BrawlEvent, state: BrawlState, signal: AbortSignal): numbe
     case 'craft':
       if (mine) sfx.craft();
       if (event.power === 'jetpack') { if (mine) sfx.jetpack(); }
-      else sfx[event.power](mine ? 1 : Math.max(0.1, 0.7 - Math.hypot(at.x - state.fighters[YOU].x, at.z - state.fighters[YOU].z) / 14));
+      else sfx[event.power](mine ? 1 : Math.max(0.1, 0.7 - Math.hypot(at.x - state.fighters[you].x, at.z - state.fighters[you].z) / 14));
       arena.fx.cast(at, event.power === 'smoothie' ? '#7dff8a' : event.power === 'dust' ? '#f0d684' : '#ffcf33');
       if (event.power === 'dust') arena.fx.powder(at.clone().setY(0.3), 90, 0.75);
       if (event.power === 'smoothie') arena.fx.shockwave(at.clone(), '#7dff8a');
@@ -549,8 +691,8 @@ function react(event: BrawlEvent, state: BrawlState, signal: AbortSignal): numbe
       say(POWERS[event.power].name.toUpperCase(), mine ? 'big' : 'small');
       return mine ? 60 : 0;
     case 'mogged':
-      say('MOGGED', event.id === YOU ? 'big' : '');
-      if (event.id === YOU) sfx.mogged();
+      say('MOGGED', event.id === you ? 'big' : '');
+      if (event.id === you) sfx.mogged();
       return 0;
     case 'crash':
       sfx.crash();
@@ -567,7 +709,7 @@ function react(event: BrawlEvent, state: BrawlState, signal: AbortSignal): numbe
       if (!mine) return 0;
       sfx.dodge();
       say('DODGE');
-      return event.id === YOU ? 50 : 0;
+      return event.id === you ? 50 : 0;
     case 'block':
       sfx.block();
       arena.fx.cast(at, SPELLS.shield.color);
@@ -575,11 +717,11 @@ function react(event: BrawlEvent, state: BrawlState, signal: AbortSignal): numbe
       return mine ? 50 : 0;
     case 'cast': {
       const { name, color } = SPELLS[event.spell];
-      const me = state.fighters[YOU];
+      const me = state.fighters[you];
       const near = mine ? 1 : Math.max(0.1, 0.65 - Math.hypot(at.x - me.x, at.z - me.z) / 16); // your own magic is the loudest
       cry[event.spell](near, 1 + (BUILDS[f!.species].weight - 1) * 0.8);
       if (event.spell === 'wall') { // dust along the crack in the ground
-        for (const w of state.walls) if (w.left > WALL.ticks - 2) arena.fx.smoke(new THREE.Vector3(w.x, 0, w.z), '#a8937c', 3, 0, 0.6);
+        for (const w of state.walls) if (w.left > WALL.ticks - 30) arena.fx.smoke(new THREE.Vector3(w.x, 0, w.z), '#a8937c', 3, 0, 0.6);
         if (mine) arena.shakeBy(0.12);
       }
       arena.fx.cast(at, color);
@@ -587,7 +729,7 @@ function react(event: BrawlEvent, state: BrawlState, signal: AbortSignal): numbe
       return 0;
     }
     case 'coconut': case 'crack': case 'land': {
-      const me = state.fighters[YOU];
+      const me = state.fighters[you];
       const near = Math.max(0.12, 1 - Math.hypot(event.x - me.x, event.z - me.z) / 10); // far-off ones are quiet
       if (event.type === 'coconut') { sfx.falling(near); return 0; }
       if (event.type === 'land') { sfx.knock(near); return 0; }
@@ -622,14 +764,14 @@ function react(event: BrawlEvent, state: BrawlState, signal: AbortSignal): numbe
       } else if (event.cause === 'kick') say('FLYING KICK', mine ? 'big' : '');
       else if (event.cause === 'coconut' && mine) say('COCONUT');
       else if (event.cause === 'slap' && mine) say(WORDS[Math.floor(Math.random() * WORDS.length)]);
-      if (event.damage) arena.pop(at.x, at.y + 0.95, at.z, String(event.damage), `damage ${event.id === YOU ? 'ow' : ''}`);
-      if (event.id === YOU) arena.flash('#ff3a5a', 0.28);
+      if (event.damage) arena.pop(at.x, at.y + 0.95, at.z, String(event.damage), `damage ${event.id === you ? 'ow' : ''}`);
+      if (event.id === you) arena.flash('#ff3a5a', 0.28);
       if (mine || power > 1.1) arena.shakeBy(0.03 + power * 0.05);
       return mine ? 45 + power * 35 : 0;
     }
     case 'hurt':
       if (event.cause === 'slam') { sfx.bonk(1.6); arena.fx.bonk(at, 1.4); if (mine) arena.shakeBy(0.12); say('CRUNCH', 'big'); }
-      arena.pop(at.x, at.y + 0.95, at.z, String(event.damage), `damage ${event.id === YOU ? 'ow' : ''}`);
+      arena.pop(at.x, at.y + 0.95, at.z, String(event.damage), `damage ${event.id === you ? 'ow' : ''}`);
       return event.cause === 'slam' && mine ? 60 : 0;
     case 'peel': sfx.peel(); return 0;
     case 'slip': sfx.slip(); say('WHOOPS'); return 0;
@@ -641,7 +783,7 @@ function react(event: BrawlEvent, state: BrawlState, signal: AbortSignal): numbe
       if (state.practice) return 0;
       arena.monkey(event.id).haunt();
       card(event.id).classList.add('ghost');
-      if (event.id === YOU && !state.over) {
+      if (event.id === you && !state.over) {
         banner('Ghost time! Drop peels');
         $('.thumbs').classList.add('ghost');
         setTimeout(() => { if (!signal.aborted && $('.banner').textContent!.startsWith('Ghost time')) banner(''); }, 2600);
@@ -672,14 +814,14 @@ function showResults(score: number[], totals: Stats[], looks: Look[]) {
   const award = (title: string, emoji: string, key: keyof (typeof totals)[number], why: (n: number) => string) => {
     const best = Math.max(...totals.map((t) => t[key]));
     if (best === 0) return '';
-    const who = NAMES.filter((_, id) => totals[id][key] === best).join(' + ');
+    const who = names.filter((_, id) => totals[id][key] === best).join(' + ');
     return `<li>${icon(emoji)}<span><b>${title}: ${who}</b><small>${why(best)}</small></span></li>`;
   };
   const s = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
   const box = document.createElement('section');
   box.className = 'result window final';
   box.innerHTML = `
-    <h2>${winner === YOU ? 'You win!' : `${NAMES[winner]} wins!`}</h2>
+    <h2>${winner === you ? 'You win!' : `${names[winner]} wins!`}</h2>
     <ul class="awards">
       ${award('Spookiest Monkey', '👻', 'haunts', (n) => `${s(n, 'monkey', 'monkeys')} slipped on their peels`)}
       ${award('Best Bouncer', '🚀', 'knockouts', (n) => `${s(n, 'monkey', 'monkeys')} turned into ghosts`)}
@@ -689,15 +831,17 @@ function showResults(score: number[], totals: Stats[], looks: Look[]) {
       ${award("Gnome's Best Friend", '🍄', 'crafts', (n) => `made ${s(n, 'powerup')}`)}
       ${award('Extra Crispy', '🔥', 'burnt', (n) => `burnt up ${s(n, 'time')}`)}
     </ul>
-    <button type="button" class="primary" id="rematch">Rematch</button>
-    <button type="button" id="menu">Change monkey</button>`;
+    <button type="button" class="primary" id="rematch">${link ? 'Back to the room' : 'Rematch'}</button>
+    ${link ? '' : '<button type="button" id="menu">Change monkey</button>'}`;
   app.append(box);
   makeRoomFor(box);
-  $('#rematch').addEventListener('click', () => startMatch(runMatch));
-  $('#menu').addEventListener('click', showTitle);
+  $('#rematch').addEventListener('click', () => (link ? showTitle('friends') : startMatch(runMatch)));
+  box.querySelector('#menu')?.addEventListener('click', () => showTitle());
   $('#rematch').focus();
 }
 
 carve();
 void loadRecordings();
-showTitle();
+const invited = cleanCode(new URLSearchParams(location.search).get('room'));
+showTitle(isCode(invited) ? 'friends' : 'monkey');
+if (isCode(invited)) enterRoom(invited);

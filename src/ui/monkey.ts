@@ -8,9 +8,8 @@ import { buildJetpack, spiral } from './props.ts';
 
 type V3 = [number, number, number];
 
-export const HATS = ['pointy', 'crooked', 'wide', 'hood', 'helmet'] as const;
-export type Hat = (typeof HATS)[number];
-export interface Look { species: Species; hat: Hat }
+import type { Hat, Look } from '../engine/looks.ts';
+export { HATS, type Hat, type Look } from '../engine/looks.ts';
 export type Mood = 'calm' | 'hurt' | 'happy';
 
 /** Each player's hat, cape and ring color. */

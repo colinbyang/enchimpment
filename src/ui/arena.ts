@@ -32,6 +32,7 @@ interface Tag { root: HTMLElement; bar: HTMLElement }
 /** The 3D world: forest, monkeys, spells and camera. It knows nothing about the rules. */
 export class Arena {
   readonly screen: RetroScreen;
+  private me = 0; // whose screen this is
   readonly fx = new Effects();
   private scene = new THREE.Scene();
   private camera = new THREE.PerspectiveCamera(LENS, 1, 0.5, 90);
@@ -96,8 +97,9 @@ export class Arena {
 
   // ---- Setting up ----------------------------------------------------------------
 
-  /** Names, if given, float above everyone with a health bar. */
-  setMonkeys(looks: Look[], names: string[] = []) {
+  /** Names, if given, float above everyone with a health bar. `me` is the one to follow. */
+  setMonkeys(looks: Look[], names: string[] = [], me = 0) {
+    this.me = me;
     for (const m of this.monkeys) m.discard();
     for (const o of [...this.rings, ...this.shadows, ...this.shields, ...this.auras, ...this.peels.values(), ...this.magic.values()]) discard(o);
     for (const t of this.tags) t.root.remove();
@@ -107,7 +109,7 @@ export class Arena {
     this.magic.clear();
     this.fx.clear();
     this.monkeys = looks.map((look, id) => new MonkeyModel(look, TEAM[id]));
-    this.rings = looks.map((_, id) => this.add(new THREE.TorusGeometry(0.46, id === 0 ? 0.05 : 0.03, 4, 14).rotateX(Math.PI / 2), retro({ color: TEAM[id], glow: true })));
+    this.rings = looks.map((_, id) => this.add(new THREE.TorusGeometry(0.46, id === me ? 0.05 : 0.03, 4, 14).rotateX(Math.PI / 2), retro({ color: TEAM[id], glow: true })));
     this.shadows = looks.map(() => this.add(new THREE.CircleGeometry(0.4, 12).rotateX(-Math.PI / 2).scale(1, 1, 2.1).translate(0, 0, 0.62).rotateY(Math.atan2(SHADOW.x, SHADOW.z)), retro({ color: '#120b0a', opacity: 0.5, glow: true })));
     this.shields = looks.map(() => this.add(new THREE.IcosahedronGeometry(0.78, 1), retro({ color: SPELLS.shield.color, opacity: 0.3, glow: true })));
     this.auras = looks.map(() => this.add(new THREE.TorusGeometry(MOG.radius, 0.05, 3, 48).rotateX(Math.PI / 2), retro({ color: '#ffe26a', opacity: 0.7, glow: true })));
@@ -200,20 +202,20 @@ export class Arena {
       aura.rotation.y = time * 0.7;
       aura.scale.setScalar(1 + Math.sin(time * 5) * 0.015);
       this.shadows[id].position.set(x + SHADOW.x * y, 0.035, z + SHADOW.z * y);
-      if (id === 0) {
+      if (id === this.me) {
         this.arrow.visible = true;
         this.arrow.position.set(x, (f.jet ? 0 : y) + 1.95 + Math.sin(time * 6) * 0.06, z);
         this.arrow.rotation.y = time * 2;
-        (this.arrow.material as RetroMaterial).uniforms.color.value.set(TEAM[0]);
+        (this.arrow.material as RetroMaterial).uniforms.color.value.set(TEAM[id]);
         // Follow the player, leaning toward whoever is closest.
-        const foe = state.fighters.filter((o) => o.id !== 0 && !o.out).map((o) => ({ o, d: Math.hypot(o.x - x, o.z - z) })).sort((a, b) => a.d - b.d)[0];
+        const foe = state.fighters.filter((o) => o.id !== id && !o.out).map((o) => ({ o, d: Math.hypot(o.x - x, o.z - z) })).sort((a, b) => a.d - b.d)[0];
         const lean = foe && foe.d < 9 && !f.jet ? 0.3 : 0;
         this.look.set(x + (foe ? foe.o.x - x : 0) * lean, 0.5, z + (foe ? foe.o.z - z : 0) * lean);
         this.home.copy(this.look).addScaledVector(VIEW, this.distance() * (this.back = f.jet && f.jet !== 'drop' ? 1.4 : 1));
         this.screen.setFog(this.distance() * this.back + 1);
       }
     });
-    this.watch = state.fighters.filter((f) => !f.out || f.id === 0);
+    this.watch = state.fighters.filter((f) => !f.out || f.id === this.me);
     this.scenery.stare(state.fighters.filter((f) => !f.out));
     this.scenery.burn(fireRadius(state));
     this.showMagic(old, state, part, time);
@@ -225,10 +227,10 @@ export class Arena {
       const f = state.fighters[id];
       const far = this.pin(root, f.x, (f.jet ? 0 : f.y) + 1.75, f.z);
       root.classList.toggle('far', far);
-      root.hidden = f.out || id === 0;
+      root.hidden = f.out || id === this.me;
       bar.style.setProperty('--full', String(f.health / BUILDS[f.species].health));
     });
-    this.showSign(state.fighters[0], state.over);
+    this.showSign(state.fighters[this.me], state.over);
   }
 
   /** Makes the nearest shopkeeper say something. */

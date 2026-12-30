@@ -1,14 +1,16 @@
 # Enchimpment
 
 A browser party game with a PlayStation 1 look. **Wizard monkeys. Very long arms. One dark forest.**
-Draw shapes to cast spells, swing around trees to dodge, and be the last monkey with health left. Five rounds of about a minute. For now you play against three bots.
+Draw shapes to cast spells, swing around trees to dodge, and be the last monkey with health left. Five rounds of about a minute, against bots or online with up to three friends.
+
+**Play it: https://enchimpment.colinyang405.workers.dev**
 
 ```
 npm install
-npm run dev       # play it
+npm run dev       # play it, online rooms included
 npm test          # check the rules, the spell shapes and the songs
 npm run balance   # 800 bot duels: length, damage, which monkeys win
-npm run build     # make the website in dist/
+npm run build     # make the website and the room server in dist/
 ```
 
 ## Controls
@@ -47,6 +49,18 @@ Walk over things to pick them up (five of each at most), then take them to one o
 Twigs, rocks and mushrooms lie around, coconuts only fall when someone swings (and tend to fall on people), and ghosts drop a banana with every peel.
 Prices are in `src/engine/shop.ts`. How long and how strong they are is at the top of `src/engine/brawl.ts`.
 
+## Playing with friends
+
+Open **Friends**, make a room, and send the link or the four-letter code. The first monkey in the room starts the match, and bots can fill empty places.
+If someone's connection drops, a bot plays for them until they are back.
+
+How it works: every room is a Cloudflare Durable Object, a tiny server that exists only while people are in it. **The room is the referee.**
+Browsers only send which buttons are pressed. The room runs the same `step()` as the offline game and sends back how things really are, 20 times a second.
+
+Waiting for that answer would make the game feel slow, so each browser guesses ahead: it runs the rules itself for your own monkey, and when the
+room's answer arrives it starts over from there and replays the buttons the room had not seen yet. Small differences are smoothed out instead of jumping.
+`tests/online.test.ts` plays matches over a pretend connection with a delay of about 170 ms to check all of this.
+
 ## How drawing a spell works
 
 `recognize()` in `src/engine/spells.ts` never compares pictures. It measures how the line behaves, so size, speed,
@@ -74,6 +88,11 @@ and then needs its own rest before you can cast it again (`rest` in `SPELLS`, in
 | `src/engine/builds.ts`, `spells.ts` | The monkeys' strengths, and the spells. **Tweak balance here.** |
 | `src/engine/shop.ts` | Items, powerup prices and where the huts stand |
 | `src/engine/bot.ts` | How bots fight, gather and shop |
+| `src/net/room.ts` | An online room: who is in it, the rounds and the score. It knows nothing about the internet, so tests can run it. |
+| `src/net/predictor.ts` | Guesses ahead and corrects itself, which hides the delay |
+| `src/net/protocol.ts`, `link.ts` | What browsers and rooms say to each other, and the connection |
+| `src/server/worker.ts`, `wrangler.jsonc` | The part that runs on Cloudflare |
+| `src/ui/plays.ts` | Offline and online brawls, behind one interface |
 | `src/ui/controls.ts`, `binds.ts` | Keyboard, mouse, touch and drawing, and which key does what |
 | `src/ui/monkey.ts` | How the monkeys move. Hands get a target, and the arms bend to reach it. |
 | `src/ui/sculpt.ts` | Digital clay: melts simple shapes together and wraps one smooth skin around them |
@@ -92,7 +111,7 @@ and then needs its own rest before you can cast it again (`rest` in `SPELLS`, in
 | `src/main.ts` | Screens and the round loop |
 
 The engine never touches the screen. `step` is a pure function: the same start and the same inputs always
-give the same duel (there is a test for it), which is what online play will need.
+give the same duel (there is a test for it), which is what online play is built on.
 
 ## Changing a recorded sound
 
