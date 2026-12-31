@@ -226,10 +226,10 @@ export const signature = even<Record<Species, (near: number) => void>>({
   gorilla: (near) => { tone(90, 210, 0.3, 'sawtooth', 0, 0.12 * near); tone(140, 420, 0.3, 'triangle', 0, 0.14 * near); hiss(400, 2200, 0.3, 0, 0.2 * near, 'bandpass'); },
   /** A vine cracks like a whip, then reels in. */
   orangutan: (near) => { hiss(900, 6500, 0.14, 0, 0.3 * near, 'bandpass'); hiss(5000, 1200, 0.08, 0.13, 0.35 * near); creak(0.35, 1.6 * near); tone(420, 150, 0.35, 'triangle', 0.15, 0.12 * near); },
-  /** Two slide whistles pass each other. */
-  chimp: (near) => { tone(300, 1300, 0.28, 'triangle', 0, 0.12 * near); tone(1300, 300, 0.28, 'triangle', 0, 0.12 * near); tone(900, 900, 0.12, 'sine', 0.3, 0.1 * near); },
-  /** Wind that keeps climbing. */
-  gibbon: (near) => { hiss(400, 5000, 0.6, 0, 0.25 * near, 'bandpass'); [392, 523, 659, 784].forEach((f, i) => tone(f, f * 1.03, 0.14, 'triangle', i * 0.07, 0.1 * near)); },
+  /** A puff of smoke, and a few notes that sink away into nothing. */
+  chimp: (near) => { hiss(2400, 300, 0.5, 0, 0.3 * near, 'bandpass'); [988, 740, 587, 392].forEach((f, i) => tone(f, f * 0.94, 0.3, 'sine', 0.05 + i * 0.08, (0.12 - i * 0.022) * near)); },
+  /** Something rubbery being pulled much too far. */
+  gibbon: (near) => { creak(0.75, 2 * near); tone(190, 520, 0.75, 'triangle', 0, 0.07 * near); tone(560, 300, 0.16, 'triangle', 0.74, 0.12 * near); tone(300, 430, 0.12, 'triangle', 0.86, 0.06 * near); },
   /** A burner being lit. */
   capuchin: (near) => { hiss(300, 2600, 0.8, 0, 0.35 * near, 'bandpass'); tone(110, 330, 0.5, 'sawtooth', 0, 0.06 * near); for (let i = 0; i < 6; i++) hiss(4500, 1500, 0.04, 0.15 + i * 0.09, 0.16 * near); },
 }, LEVELS.signature);

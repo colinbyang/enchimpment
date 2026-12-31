@@ -1,7 +1,7 @@
 import '@fontsource/vt323/latin-400.css';
 import '@fontsource/press-start-2p/latin-400.css';
 import './style.css';
-import { BURGER, DASH, DUST, FIRE, JELLY, MANA, MOG, POUND, TICKS, WALL, atShop, manaFor, reachOf, roundPoints, startBrawl, type BrawlEvent, type BrawlState, type Fighter, type Stats, treeInReach } from './engine/brawl.ts';
+import { BURGER, DASH, DUST, FIRE, JELLY, MANA, MOG, POUND, TICKS, WALL, atShop, locked, manaFor, reachOf, roundPoints, startBrawl, type BrawlEvent, type BrawlState, type Cause, type Fighter, type Stats, nextTree, treeInReach } from './engine/brawl.ts';
 import { BUILDS, SPECIES_LIST, type Species } from './engine/builds.ts';
 import { makeRandom } from './engine/rng.ts';
 import { ITEMS, ITEM_LIST, POWERS, POWER_LIST, canMake, priceOf, type PowerName } from './engine/shop.ts';
@@ -24,7 +24,11 @@ import * as THREE from 'three';
 let you = 0;               // which monkey is yours in this match
 let names: string[] = []; // and what everyone is called
 const HAT_NAMES: Record<Hat, string> = { pointy: 'Pointy', crooked: 'Crooked', wide: 'Wide', hood: 'Hood', helmet: 'Fishbowl' };
-const WORDS = ['SLAP', 'THWACK', 'WHAP', 'BOP', 'KAPOW', 'DONK'];
+/** The color of a damage number tells you what did it. */
+const HURT: Record<Cause | 'backstab', string> = {
+  slap: '#ffffff', backstab: '#c77dff', kick: '#8fe3ff', comet: '#ff9a2e', zap: '#ffef3a', meteor: '#ff3b2f', yank: '#6fcf3a',
+  coconut: '#ffe0ad', crash: '#c9b8a4', slam: '#b5793f', fire: '#e0561c', block: '#5fd4ff',
+};
 const STATS = ['Health', 'Reach', 'Speed', 'Magic'] as const;
 
 // ---- Saved preferences -------------------------------------------------------
@@ -150,10 +154,12 @@ function showTitle(tab = 'monkey') {
           <li>Cast spells by holding ${key('draw')} and drawing a shape anywhere on the screen. Each one costs mana and needs a rest before you can cast it again.</li>
           <li>Run the others out of health. Last monkey standing wins the round.</li>
           <li>Move with ${key('up')}, ${key('left')}, ${key('down')} and ${key('right')}, or ${key('up', 1)} and friends.</li>
-          <li>Next to a tree, hold ${key('swing')} to swing around it. Slaps and meteors miss you up there. Let go to fly off feet first.</li>
-          <li>Letting go shakes a coconut loose. It likes to land on monkeys, so keep moving if a small ring shows up at your feet. It hurts you too.</li>
+          <li>Next to a tree, hold ${key('swing')} to swing around it. Slaps and meteors miss you up there. Let go to fly off feet first, the way you are pushing.</li>
+          <li>While flying, press ${key('dash')} to shoot to the next tree, then hold ${key('swing')} again. The second tree makes you faster and your kick harder, but then you have to land.</li>
+          <li>Get hit while you hang on a tree and you fall off stunned.</li>
+          <li>Now and then a coconut falls out of a tree. They like to land on monkeys, so get out of the ring.</li>
           <li>Pick up twigs, rocks, mushrooms, coconuts and bananas by walking over them. Take them to a gnome hut at the edge of the forest and trade them for a powerup.</li>
-          <li>Coconuts only come from swinging. Bananas come from ghosts.</li>
+          <li>Coconuts that miss can be picked up. Bananas come from ghosts.</li>
           <li>Trees stop fireballs and lightning, so hide behind them.</li>
           <li>Up close, slap with ${key('hit')} or ${key('hit', 1)}. Knocking someone into a tree hurts them more.</li>
           <li>Getting beaten up? Press ${key('dash')} right as a hit lands to dash out of it, or finish drawing any spell to break free.</li>
@@ -543,7 +549,7 @@ function showBook(me: Fighter, practice: boolean) {
     const spell = el.dataset.spell as SpellName;
     const left = me.cool[spell];
     el.classList.toggle('resting', left > 0);
-    el.classList.toggle('poor', me.out || me.burger > 0 || left > 0 || me.mana < manaFor(me, spell));
+    el.classList.toggle('poor', me.out || me.burger > 0 || locked(me, spell) || left > 0 || me.mana < manaFor(me, spell));
     el.style.setProperty('--rested', String(1 - left / (SPELLS[spell].rest * TICKS * (practice ? 0.5 : 1))));
     el.querySelector('small')!.textContent = left > 0 ? `${Math.ceil(left / TICKS)}s` : String(manaFor(me, spell));
     const name = nameOf(spell, me.species);
@@ -581,6 +587,7 @@ async function brawl(play: Play, practice: boolean, opening: 'count' | 'none', s
     ball.classList.toggle('lit', !!spell);
     if (spell) { ball.querySelector('div')!.innerHTML = glyph(spell); ball.querySelector('b')!.textContent = nameOf(spell, play.state.fighters[you].species); }
     $('#ink').style.setProperty('--c', spell ? SPELLS[spell].color : '#ffffff');
+    arena.placing = spell === 'wall' && !done;
     if (!done) return;
     setTimeout(() => { book.querySelector('.lit')?.classList.remove('lit'); ball.classList.remove('lit'); }, 700);
     if (!spell && !play.state.fighters[you].out) {
@@ -589,14 +596,23 @@ async function brawl(play: Play, practice: boolean, opening: 'count' | 'none', s
       arena.pop(me.x, 1.7, me.z, '???');
     }
   };
+  // Where a wall was drawn. Fingers draw on the right half of the screen, so far from the monkey it just means "in front of me".
+  const place = (at: { x: number; y: number }, finger: boolean) => {
+    const me = play.state.fighters[you];
+    const spot = arena.ground(at.x, at.y);
+    const [dx, dz] = [spot.x - me.x, spot.z - me.z];
+    const far = Math.hypot(dx, dz);
+    return finger && far > WALL.range * 1.4 ? { aim: me.facing, far: 0 } : { aim: Math.atan2(dx, dz), far: Math.max(0.01, far) };
+  };
   const controls = new Controls({
     area: $('#touch'), buttons: { hit: $('#slap'), swing: $('#swing'), dash: $('#dash') }, knob: $('#knob'), ink: app.querySelector<SVGPolylineElement>('#ink polyline')!,
-  }, prefs.binds, TILT, watch, live);
+  }, prefs.binds, TILT, watch, place, live);
   app.querySelectorAll<HTMLElement>('[data-power]').forEach((b) => b.addEventListener('click', () => { controls.buy(b.dataset.power as PowerName); b.blur(); }, { signal: live }));
   (document.activeElement as HTMLElement | null)?.blur();
   $('.thumbs').hidden = false;
   $('.thumbs').classList.remove('ghost');
   let swings = 0; // the hint about trees goes away once you have done it a few times
+  let leaps = 0;
   music.play(practice ? 'draw' : 'match');
   arena.show(play.state, play.state, 0);
   measure();
@@ -631,6 +647,7 @@ async function brawl(play: Play, practice: boolean, opening: 'count' | 'none', s
       for (const event of events) {
         play.freeze(react(event, state, signal));
         if (event.type === 'swing' && event.id === you) swings++;
+        if (event.type === 'leap' && event.id === you) leaps++;
       }
       arena.show(...play.view());
       state.fighters.forEach((f) => card(f.id).style.setProperty('--full', String(f.health / BUILDS[f.species].health)));
@@ -656,7 +673,9 @@ async function brawl(play: Play, practice: boolean, opening: 'count' | 'none', s
       const rich = me.stats.crafts === 0 && !me.out && !state.over && POWER_LIST.some((p) => canMake(me.bag, p));
       const tip = me.jet === 'aim' ? phone ? 'Steer with your left thumb, then DROP' : `Steer to where you want to land. ${spoken(prefs.binds.hit[0]).replace(/^./, (c) => c.toUpperCase())} to drop!`
         : me.jet || open ? ''
-        : me.swing >= 0 && !me.out && swings < 3 ? 'Let go to fly'
+        : me.swing >= 0 && !me.out && me.grip > 0 && leaps < 4 ? (phone ? 'Hold SWING' : `Hold ${spoken(prefs.binds.swing[0])} to hang on`)
+        : me.swing >= 0 && !me.out && swings < 3 ? 'Let go to fly the way you push'
+        : leaps < 4 && nextTree(play.state, me, me.facing) ? (phone ? 'DASH to the next tree!' : `${spoken(prefs.binds.dash[0]).replace(/^./, (c) => c.toUpperCase())} to the next tree!`)
         : tree && swings < 3 ? (phone ? 'Hold SWING' : `Hold ${spoken(prefs.binds.swing[0])} to swing`)
         : rich ? 'Take your loot to a gnome hut' : '';
       hint.hidden = !tip;
@@ -682,6 +701,7 @@ function react(event: BrawlEvent, state: BrawlState, signal: AbortSignal): numbe
   const at = f ? new THREE.Vector3(f.x, f.y, f.z) : new THREE.Vector3();
   const say = (text: string, kind = '') => arena.pop(at.x, at.y + 1.5, at.z, text, kind);
   const mine = f?.id === you || ('by' in event && event.by === you);
+  if (f && ['dash', 'swing', 'fling', 'leap', 'free', 'perfect'].includes(event.type) && arena.unseen(state, f.id)) return 0; // not a sound
   switch (event.type) {
     case 'slap': {
       const build = BUILDS[f!.species];
@@ -689,10 +709,10 @@ function react(event: BrawlEvent, state: BrawlState, signal: AbortSignal): numbe
       arena.fx.swoosh(at, f!.facing, reachOf(f!), TEAM[f!.id], (build.swing / 60) * 1000);
       return 0;
     }
-    case 'swing': sfx.vine(); if (mine) say('WHEE'); return 0;
-    case 'fling': sfx.dash(); arena.fx.dash(at, f!.facing, TEAM[event.id]); return 0;
+    case 'swing': sfx.vine(); if (mine) say(f!.chain > 0 ? `WHEE X${f!.chain + 1}` : 'WHEE'); return 0;
+    case 'leap': case 'fling': sfx.dash(); arena.fx.dash(at, f!.facing, TEAM[event.id]); return 0;
     case 'healed': return 0;
-    case 'fizzle': if (event.id === you) { sfx.fizzle(); say(event.why === 'mana' ? 'NO MANA' : event.why === 'rest' ? 'NOT YET' : event.why === 'full' ? 'TOO FULL' : event.why === 'healthy' ? 'ALREADY HEALTHY' : event.why === 'nobody' ? 'NO TARGET' : event.why === 'stomped' ? 'STUNNED' : 'NEED MORE STUFF', event.why === 'items' ? 'small' : ''); } return 0;
+    case 'fizzle': if (event.id === you) { sfx.fizzle(); say(event.why === 'mana' ? 'NO MANA' : event.why === 'rest' ? 'NOT YET' : event.why === 'full' ? 'TOO FULL' : event.why === 'healthy' ? 'ALREADY HEALTHY' : event.why === 'nobody' ? 'NO TARGET' : event.why === 'stomped' ? 'STUNNED' : event.why === 'frenzy' ? 'ONLY FIREBALLS' : 'NEED MORE STUFF', event.why === 'items' ? 'small' : ''); } return 0;
     case 'pickup':
       if (event.id !== you) return 0;
       sfx.pickup(f!.bag[event.kind]);
@@ -764,7 +784,8 @@ function react(event: BrawlEvent, state: BrawlState, signal: AbortSignal): numbe
         for (const w of state.walls) if (w.left > WALL.ticks - 30) arena.fx.smoke(new THREE.Vector3(w.x, 0, w.z), '#a8937c', 3, 0, 0.6);
         if (mine) arena.shakeBy(0.12);
       }
-      arena.fx.cast(at, color);
+      if (event.spell === 'special' && f!.species === 'chimp') arena.fx.smoke(at.setY(at.y + 0.4), '#c9f7cf', 12, 0, 0.9); // where they were, but not where they go
+      else arena.fx.cast(at, color);
       if (mine) say(name.toUpperCase(), 'small');
       return 0;
     }
@@ -785,8 +806,9 @@ function react(event: BrawlEvent, state: BrawlState, signal: AbortSignal): numbe
     case 'impact':
       sfx.impact();
       arena.fx.impact(new THREE.Vector3(event.x, 0, event.z));
-      arena.shakeBy(0.14);
-      return 30;
+      arena.boulder(event.x, event.z);
+      arena.shakeBy(0.24);
+      return 45;
     case 'hit': {
       const power = Math.min(2.2, event.force / 4.5);
       sfx.bonk(power);
@@ -805,21 +827,23 @@ function react(event: BrawlEvent, state: BrawlState, signal: AbortSignal): numbe
         const by = state.fighters[event.by];
         arena.fx.vine(new THREE.Vector3(by.x, 0, by.z), new THREE.Vector3(event.x, 0, event.z));
         if (mine) say(event.id === you ? 'TANGLED' : 'GOTCHA');
-      } else if (event.cause === 'swap') {
-        for (const m of [state.fighters[event.by], state.fighters[event.id]]) arena.fx.smoke(new THREE.Vector3(m.x, 0.4, m.z), '#c9f7cf', 8, 0, 0.9);
-        if (mine) say('SWITCHEROO');
-      } else if (event.cause === 'kick') say('FLYING KICK', mine ? 'big' : '');
-      else if (event.cause === 'coconut' && mine) say('COCONUT');
-      else if (event.cause === 'slap' && mine) say(WORDS[Math.floor(Math.random() * WORDS.length)]);
-      if (event.damage) arena.pop(at.x, at.y + 0.95, at.z, String(event.damage), `damage ${event.id === you ? 'ow' : ''}`);
+      }
+      const why = event.cause === 'slap' && state.fighters[event.by].ambush ? 'backstab' : event.cause;
+      if (why === 'kick') say('FLYING KICK', mine ? 'big' : '');
+      else if (why === 'backstab') say('BACKSTAB', 'big');
+      else if (why === 'meteor' && f!.stun > 60 && mine) say('SQUASHED', 'big');
+      else if (why === 'coconut' && mine) say('COCONUT');
+      if (event.damage) arena.pop(at.x, at.y + 0.95, at.z, String(event.damage), `damage ${event.id === you ? 'ow' : ''}`, HURT[why]);
       if (event.id === you) arena.flash('#ff3a5a', 0.28);
       if (mine || power > 1.1) arena.shakeBy(0.03 + power * 0.05);
       return mine ? 45 + power * 35 : 0;
     }
     case 'hurt':
       if (event.cause === 'slam') { sfx.bonk(1.6); arena.fx.bonk(at, 1.4); if (mine) arena.shakeBy(0.12); say('CRUNCH', 'big'); }
-      arena.pop(at.x, at.y + 0.95, at.z, String(event.damage), `damage ${event.id === you ? 'ow' : ''}`);
+      arena.pop(at.x, at.y + 0.95, at.z, String(event.damage), `damage ${event.id === you ? 'ow' : ''}`, HURT[event.cause]);
       return event.cause === 'slam' && mine ? 60 : 0;
+    case 'reveal': arena.fx.smoke(at.setY(at.y + 0.4), '#c9f7cf', 7, 0, 0.7); return 0;
+    case 'knocked': if (mine) say('KNOCKED OFF', 'big'); return 0;
     case 'peel': sfx.peel(); return 0;
     case 'slip': sfx.slip(); say('WHOOPS'); return 0;
     case 'beaten': {

@@ -24,12 +24,18 @@ export const TREES = [
 /** The dash, in ticks. You can be hit as it starts; the end of it, and a moment after, is safe. */
 export const DASH = { ticks: 12, safeAt: 6, grace: 8, rest: 90 };
 /** Swinging: how long you can hold on, how high up you are, and the flight after you let go. */
-export const SWING = { ticks: 100, height: 1.05, fling: 18, flingSpeed: 9.5, safe: 8, rest: 30 };
-export const METEOR = { ticks: 50, radius: 1.45 };
-/** Letting go of a tree shakes a coconut loose, which lands somewhere near it. It hits whoever is there, you included. If it misses, it can be picked up. */
-export const COCONUT = { ticks: 62, radius: 0.75, damage: 18, stun: 45, sniff: 5 }; // it goes for monkeys this close to the tree
+export const SWING = { ticks: 100, height: 1.05, fling: 22, flingSpeed: 9.5, safe: 8, rest: 30, knocked: 75 }; // a hit up there costs you at least `knocked` ticks of stun
+/**
+ * Dashing in the middle of that flight shoots you to the next tree, which you catch by yourself. You have `grip` ticks to take hold of the
+ * swing button again. That second tree makes you faster and your kick harder, but your arms get tired sooner. After `most` of these you have to land, and leave the trees alone for `rest` ticks.
+ */
+export const LEAP = { range: 6.5, wide: 1.05, speed: 13, grip: 30, most: 1, rest: 90, quicker: 0.1, kick: 9, harder: 4, tired: 0.75 };
+/** A giant boulder from the sky. Whoever is within `core` of its middle gets stunned; at the edge it only hurts and shoves. */
+export const METEOR = { ticks: 50, radius: 1.6, core: 0.7, stun: 90 };
+/** Coconuts fall by themselves, `soonest` to `latest` seconds apart, which is about as often as one more twig, rock or mushroom turns up. They hit whoever is there. If one misses, it can be picked up. */
+export const COCONUT = { ticks: 62, radius: 1.1, damage: 18, stun: 45, sniff: 5, soonest: 7, latest: 17 }; // it goes for monkeys this close to the tree
 /** A wide wall that grinds its way up out of the ground. It stops things once it is half way. */
-export const WALL = { ticks: 540, r: 0.36, stones: 6, rise: 32 };
+export const WALL = { ticks: 540, r: 0.36, stones: 6, rise: 32, near: 0.9, range: 2.6 }; // it can be put this far away: about two monkeys
 /** Late in a duel the forest burns, from the outside in, so nobody can hide forever. Times in seconds. */
 export const FIRE = { from: 50, until: 85, smallest: 2, damage: 14 };
 /** The jetpack: ticks going up, the longest you can hang there aiming, and coming down. Landing leaves you dizzy. */
@@ -43,11 +49,12 @@ export const MOG = { ticks: 480, radius: 3.6, slow: 0.5, weak: 0.5 };
 const LITTER = 9;        // twigs, rocks and mushrooms lying around at once
 const GROW = 4 * TICKS; // how often a new one turns up
 const SHIELD = 150;
-/** The star spells. Gorilla: a small hop, and a stomp that hits all around. Orangutan: a vine that pulls. Chimp: swapping places. Gibbon: speed. Capuchin: fireballs without a rest. */
+/** The star spells. Gorilla: a small hop, and a stomp that hits all around. Orangutan: a vine that pulls. Chimp: turning invisible. Gibbon: even longer arms. Capuchin: nothing but fireballs, without a rest. */
 export const POUND = { ticks: 24, height: 0.8, radius: 2.6, damage: 18, stun: 120 };
 export const YANK = { range: 8, damage: 8, stun: 45, tangle: 150, slow: 0.5 };
-export const SWAP = { range: 7, damage: 6, stun: 40 };
-export const ZOOM = { ticks: 300, speed: 1.5 };
+/** Slapping, kicking or casting gives you away. The slap that does it hurts `backstab` times as much. */
+export const VEIL = { ticks: 270, backstab: 2 };
+export const STRETCH = { ticks: 420, reach: 1.4 }; // slaps reach further, but hurt just the same
 export const FRENZY = { ticks: 360, price: 0.5 };
 /** The perfect dash: press it this many ticks before or after a hit lands and you dash right out of the stun. The hit still hurts. Presses less than `gap` ticks apart count as one, so hammering the button does not work. */
 export const PERFECT = { early: 6, late: 12, gap: 20 };
@@ -85,6 +92,10 @@ export interface Fighter {
   swing: number;         // index of the tree it is swinging around, or -1
   swingAngle: number; swingFar: number; swingDir: number; swingLeft: number;
   swingRest: number;     // ticks until it can catch a tree again
+  swingLast: number;     // the tree it let go of last
+  leap: number;          // the tree it is shooting toward in the middle of a flight, or -1
+  chain: number;         // trees caught in a row without landing, after the first
+  grip: number;          // ticks it holds on without the button, just after such a catch
   dash: number;          // ticks left in the current dash
   dashX: number; dashZ: number;
   flung: boolean;        // the dash came from letting go of a tree, so it kicks whoever it meets
@@ -98,8 +109,10 @@ export interface Fighter {
   tangled: number;       // ticks of having vines around its feet left
   combo: number;         // slaps taken in a row
   comboAt: number;       // the tick of the last one
-  zoom: number;          // ticks of running fast left
-  frenzy: number;        // ticks of quick, cheap fireballs left
+  stretch: number;       // ticks of extra long arms left
+  frenzy: number;        // ticks of quick, cheap fireballs left, and of no other spells
+  veil: number;          // ticks of being invisible left
+  ambush: boolean;       // this slap came out of nowhere
   healing: number;       // ticks of healing left
   out: boolean;          // no health left: now a ghost
   wait: number;          // ticks until a ghost can drop another peel
@@ -111,7 +124,7 @@ export interface Stats { knockouts: number; damage: number; magic: number; swing
 export interface Peel { x: number; z: number; owner: number }
 export interface Comet { key: number; x: number; z: number; vx: number; vz: number; left: number; owner: number }
 export interface Meteor { key: number; x: number; z: number; left: number; owner: number }
-export interface Coconut { key: number; x: number; z: number; left: number; owner: number }
+export interface Coconut { key: number; x: number; z: number; left: number }
 export interface Item { key: number; kind: ItemName; x: number; z: number }
 export interface Wall { key: number; x: number; z: number; left: number; angle: number }
 export interface BrawlState {
@@ -122,6 +135,7 @@ export interface BrawlState {
   comets: Comet[];
   meteors: Meteor[];
   coconuts: Coconut[];
+  nextCoconut: number;   // the tick on which one falls by itself; 0 until that is decided
   items: Item[];         // lying on the ground
   made: number;          // how many items there have been, to number them
   walls: Wall[];         // single stones; one spell makes several
@@ -129,20 +143,22 @@ export interface BrawlState {
   over: boolean;
   winner: number;        // -1 until it is over
 }
-/** `swing` is true for as long as the button is down: it catches a tree in reach, and letting go lets go. */
-export interface Input { x: number; z: number; hit: boolean; swing: boolean; dash: boolean; spell: SpellName | null; aim: number; buy: PowerName | null }
-export const IDLE: Input = { x: 0, z: 0, hit: false, swing: false, dash: false, spell: null, aim: 0, buy: null };
+/** `aim` is the way a fireball flies, or the way to where a wall was drawn, which is `far` away. If that is 0 the wall goes right in front.
+ * `swing` is true for as long as the button is down: it catches a tree in reach, and letting go lets go. */
+export interface Input { x: number; z: number; hit: boolean; swing: boolean; dash: boolean; spell: SpellName | null; aim: number; far: number; buy: PowerName | null }
+export const IDLE: Input = { x: 0, z: 0, hit: false, swing: false, dash: false, spell: null, aim: 0, far: 0, buy: null };
 
-export type Cause = 'slap' | 'kick' | 'slam' | 'comet' | 'meteor' | 'zap' | 'fire' | 'coconut' | 'crash' | 'block' | 'yank' | 'swap';
+export type Cause = 'slap' | 'kick' | 'slam' | 'comet' | 'meteor' | 'zap' | 'fire' | 'coconut' | 'crash' | 'block' | 'yank';
 export type BrawlEvent =
-  | { type: 'slap' | 'swing' | 'fling' | 'return' | 'healed' | 'free'; id: number }
+  | { type: 'slap' | 'swing' | 'fling' | 'leap' | 'return' | 'healed' | 'free' | 'reveal'; id: number }
   | { type: 'dash'; id: number; angle: number }
   | { type: 'perfect'; id: number } // dashed right out of a hit
   | { type: 'dodge' | 'block'; id: number; by: number }
   | { type: 'mogged'; id: number }
+  | { type: 'knocked'; id: number } // hit while hanging on a tree or shooting toward one
   | { type: 'feast'; id: number; health: number } // an orangutan got some health back
   | { type: 'hit'; by: number; id: number; x: number; z: number; force: number; damage: number; cause: Cause; jelly: boolean }
-  | { type: 'fizzle'; id: number; why: 'mana' | 'rest' | 'items' | 'full' | 'healthy' | 'nobody' | 'stomped' }
+  | { type: 'fizzle'; id: number; why: 'mana' | 'rest' | 'items' | 'full' | 'healthy' | 'nobody' | 'stomped' | 'frenzy' }
   | { type: 'pickup'; id: number; kind: ItemName }
   | { type: 'craft'; id: number; power: PowerName }
   | { type: 'hurt'; id: number; damage: number; cause: Cause } // no attacker close by: trees and fire
@@ -157,7 +173,7 @@ export type BrawlEvent =
 export function startBrawl(species: Species[], practice = false): BrawlState {
   const state: BrawlState = {
     items: [], made: 0,
-    tick: 0, practice, peels: [], comets: [], meteors: [], coconuts: [], walls: [], order: [], over: false, winner: -1,
+    tick: 0, practice, peels: [], comets: [], meteors: [], coconuts: [], nextCoconut: 0, walls: [], order: [], over: false, winner: -1,
     fighters: species.map((kind, id) => {
       const angle = ((id + 0.5) / species.length) * Math.PI * 2;
       const far = practice ? 4.6 : 9;
@@ -167,8 +183,8 @@ export function startBrawl(species: Species[], practice = false): BrawlState {
         id, species: kind, x, z, y: 0, vx: 0, vz: 0, facing: Math.atan2(-x, -z), health: BUILDS[kind].health, mana: MANA, stun: 0,
         cool: Object.fromEntries(SPELL_LIST.map((s) => [s, 0])) as Record<SpellName, number>, bag: emptyBag(), jet: null, jetAt: 0, stomped: false, daze: 0, fast: 0, jelly: 0, burger: 0, mog: 0, mogged: false, slipping: false,
         act: null, at: 0, arm: 0, struck: [],
-        swing: -1, swingAngle: 0, swingFar: 0, swingDir: 1, swingLeft: 0, swingRest: 0,
-        dash: 0, dashX: 0, dashZ: 0, flung: false, safe: 0, rest: 0, dashAt: -999, dashSeen: -999, hitAt: -999, shield: 0, pound: 0, tangled: 0, combo: 0, comboAt: -999, zoom: 0, frenzy: 0, healing: 0,
+        swing: -1, swingAngle: 0, swingFar: 0, swingDir: 1, swingLeft: 0, swingRest: 0, swingLast: -1, leap: -1, chain: 0, grip: 0,
+        dash: 0, dashX: 0, dashZ: 0, flung: false, safe: 0, rest: 0, dashAt: -999, dashSeen: -999, hitAt: -999, shield: 0, pound: 0, tangled: 0, combo: 0, comboAt: -999, stretch: 0, frenzy: 0, veil: 0, ambush: false, healing: 0,
         out: false, wait: 0, lastHitBy: null, lastHitTick: -999,
         stats: { knockouts: 0, damage: 0, magic: 0, swings: 0, haunts: 0, burnt: 0, crafts: 0 },
       };
@@ -185,8 +201,10 @@ export function fireRadius(state: BrawlState): number {
   return t <= 0 ? WORLD + 1 : WORLD - (WORLD - FIRE.smallest) * Math.min(1, t);
 }
 
-export const reachOf = (f: Fighter) => BUILDS[f.species].reach * (f.burger > 0 ? BURGER.reach : 1);
+export const reachOf = (f: Fighter) => BUILDS[f.species].reach * (f.stretch > 0 ? STRETCH.reach : f.burger > 0 ? BURGER.reach : 1);
 /** What a spell costs this monkey right now. */
+/** During a fire frenzy, fireballs are the only spell there is. */
+export const locked = (f: Fighter, spell: SpellName) => f.frenzy > 0 && spell !== 'comet';
 export const manaFor = (f: Fighter, spell: SpellName) => SPELLS[spell].mana * (spell === 'comet' && f.frenzy > 0 ? FRENZY.price : 1);
 /** The share of a hit that gets through. */
 const soft = (f: Fighter) => Math.min(f.jelly > 0 ? JELLY.hurt : 1, f.burger > 0 ? BURGER.hurt : 1);
@@ -208,9 +226,9 @@ export function clear(state: BrawlState, a: Spot, b: Spot, width = 0.05): boolea
     return Math.hypot(a.x + dx * t - s.x, a.z + dz * t - s.z) > s.r + width;
   });
 }
-/** The nearest living monkey on the ground, if any is close enough. */
+/** The nearest living monkey on the ground that can be seen, if any is close enough. */
 export function nearestFoe(state: BrawlState, f: Fighter, within = 99, inSight = false): Fighter | null {
-  const foes = state.fighters.filter((o) => o.id !== f.id && !o.out && !o.jet && distance(o, f) < within && (!inSight || clear(state, f, o)));
+  const foes = state.fighters.filter((o) => o.id !== f.id && !o.out && !o.jet && o.veil === 0 && distance(o, f) < within && (!inSight || clear(state, f, o)));
   return foes.length ? foes.reduce((a, b) => (distance(a, f) <= distance(b, f) ? a : b)) : null;
 }
 /** The tree close enough to swing around, or -1. Long arms reach further. */
@@ -218,6 +236,30 @@ export function treeInReach(f: Fighter): number {
   let best = -1;
   let nearest = 0.85 + reachOf(f) * 0.6;
   TREES.forEach((t, i) => { const gap = distance(t, f) - t.r; if (gap < nearest) { nearest = gap; best = i; } });
+  return best;
+}
+/** How far from the middle of a tree a monkey swings. */
+const ringOf = (f: Fighter, tree: number) => TREES[tree].r + 0.7 + reachOf(f) * 0.25;
+/** The tree a flying monkey would shoot to if it dashed toward `angle` now, and the way to fly so that it arrives already going around it. */
+export function nextTree(state: BrawlState, f: Fighter, angle: number): { tree: number; angle: number; far: number } | null {
+  if (!f.flung || f.dash === 0 || f.leap >= 0 || f.chain >= LEAP.most) return null;
+  let best: { tree: number; angle: number; far: number } | null = null;
+  let least = 99;
+  TREES.forEach((t, tree) => {
+    const gap = distance(t, f);
+    const ring = ringOf(f, tree);
+    if (tree === f.swingLast || gap > LEAP.range) return;
+    const middle = Math.atan2(t.x - f.x, t.z - f.z);
+    if (Math.abs(turnTo(angle, middle)) > LEAP.wide) return;
+    const far = Math.sqrt(Math.max(0, gap * gap - ring * ring)); // 0 if it is right there
+    for (const side of [1, -1]) { // pass it on the left or on the right
+      const way = middle + side * Math.asin(Math.min(1, ring / gap));
+      const cost = Math.abs(turnTo(angle, middle)) + Math.abs(turnTo(angle, way)) * 0.5 + gap * 0.2; // the nearer the better
+      if (cost >= least || !clear(state, f, { x: f.x + Math.sin(way) * far, z: f.z + Math.cos(way) * far }, BODY * 0.8)) continue;
+      least = cost;
+      best = { tree, angle: way, far };
+    }
+  });
   return best;
 }
 export const atShop = (f: Fighter) => !f.out && !f.jet && f.y < 0.3 && SHOPS.some((s) => distance(s, f) < SHOP_REACH);
@@ -261,7 +303,7 @@ export function step(old: BrawlState, inputs: Input[]): { state: BrawlState; eve
     }
     damage *= soft(to) * (by.mogged ? MOG.weak : 1);
     wound(to, by, damage);
-    if (cause === 'comet' || cause === 'meteor' || cause === 'zap' || cause === 'yank' || cause === 'swap') by.stats.magic++;
+    if (cause === 'comet' || cause === 'meteor' || cause === 'zap' || cause === 'yank') by.stats.magic++;
     if (to.jelly > 0) { // it hurts, but that is all it does
       events.push({ type: 'hit', by: by.id, id: to.id, x: to.x, z: to.z, force: force * 0.5, damage: Math.round(damage), cause, jelly: true });
       return true;
@@ -276,9 +318,11 @@ export function step(old: BrawlState, inputs: Input[]): { state: BrawlState; eve
       push = 1 + COMBO.push * to.combo;
       tired = COMBO.stun ** to.combo;
     }
+    const hanging = cause !== 'block' && (to.swing >= 0 || (to.flung && to.leap >= 0));
     to.vx = dx * speed * push;
     to.vz = dz * speed * push;
     to.stun = Math.round(Math.max(Math.max(stun, 8 + speed * 2.2) * tired, to.daze));
+    if (hanging) { to.stun = Math.max(to.stun, SWING.knocked); events.push({ type: 'knocked', id: to.id }); }
     to.hitAt = cause === 'block' ? -999 : tick;
     to.slipping = false;
     to.act = null;
@@ -297,6 +341,21 @@ export function step(old: BrawlState, inputs: Input[]): { state: BrawlState; eve
     if (f.mogged && !was) events.push({ type: 'mogged', id: f.id });
   }
 
+  /** Takes hold of a tree, and goes round whichever way it was already heading. */
+  const grab = (f: Fighter, tree: number, hx: number, hz: number) => {
+    const t = TREES[tree];
+    f.swing = tree;
+    f.swingAngle = Math.atan2(f.x - t.x, f.z - t.z);
+    f.swingFar = distance(f, t);
+    f.swingLeft = Math.round(SWING.ticks * LEAP.tired ** f.chain);
+    f.swingDir = Math.cos(f.swingAngle) * hx - Math.sin(f.swingAngle) * hz >= 0 ? 1 : -1;
+    f.dash = 0;
+    f.flung = false;
+    f.leap = -1;
+    f.stats.swings++;
+    events.push({ type: 'swing', id: f.id });
+  };
+
   // 1. Everyone acts and moves.
   for (const f of fighters) {
     const build = BUILDS[f.species];
@@ -314,8 +373,9 @@ export function step(old: BrawlState, inputs: Input[]): { state: BrawlState; eve
     if (f.safe > 0) f.safe--;
     if (f.shield > 0) f.shield--;
     if (f.tangled > 0) f.tangled--;
-    if (f.zoom > 0) f.zoom--;
+    if (f.stretch > 0) f.stretch--;
     if (f.frenzy > 0) f.frenzy--;
+    if (f.veil === 1) reveal(f, events); else if (f.veil > 0) f.veil--;
     if (f.swingRest > 0) f.swingRest--;
     if (f.healing > 0) { f.healing--; f.health = Math.min(build.health, f.health + HEAL.amount / HEAL.ticks); }
     if (f.fast > 0) f.fast--;
@@ -330,6 +390,7 @@ export function step(old: BrawlState, inputs: Input[]): { state: BrawlState; eve
     if (input.spell && f.daze === 0) { // even in the middle of being beaten up
       if (f.stomped) events.push({ type: 'fizzle', id: f.id, why: 'stomped' });
       else if (f.burger > 0) events.push({ type: 'fizzle', id: f.id, why: 'full' });
+      else if (locked(f, input.spell)) events.push({ type: 'fizzle', id: f.id, why: 'frenzy' });
       else if (f.cool[input.spell] > 0) events.push({ type: 'fizzle', id: f.id, why: 'rest' });
       else if (f.mana < manaFor(f, input.spell)) events.push({ type: 'fizzle', id: f.id, why: 'mana' });
       else if (input.spell === 'special' && !target(state, f)) events.push({ type: 'fizzle', id: f.id, why: 'nobody' });
@@ -338,7 +399,7 @@ export function step(old: BrawlState, inputs: Input[]): { state: BrawlState; eve
           Object.assign(f, { stun: 0, slipping: false, vx: f.vx * 0.3, vz: f.vz * 0.3, safe: Math.max(f.safe, FREE) });
           events.push({ type: 'free', id: f.id });
         }
-        cast(state, f, input.spell, input.aim, strike, events);
+        cast(state, f, input.spell, input.aim, input.far, strike, events);
       }
     }
     if (input.buy && f.stun === 0 && f.health > 0 && atShop(f)) {
@@ -360,11 +421,11 @@ export function step(old: BrawlState, inputs: Input[]): { state: BrawlState; eve
       continue;
     }
 
-    // Swinging around a tree until the button is let go, then flying off in the direction of travel.
+    // Swinging around a tree until the button is let go, then flying off the way you are pushing, or else in the direction of travel.
     if (f.swing >= 0) {
       const tree = TREES[f.swing];
-      const speed = 5.6 + reachOf(f) * 1.1;
-      f.swingFar += (tree.r + 0.7 + reachOf(f) * 0.25 - f.swingFar) * 0.15;
+      const speed = (5.6 + reachOf(f) * 1.1) * (1 + LEAP.quicker * f.chain);
+      f.swingFar += (ringOf(f, f.swing) - f.swingFar) * 0.15;
       f.swingAngle += (f.swingDir * speed * DT) / f.swingFar;
       f.x = tree.x + Math.sin(f.swingAngle) * f.swingFar;
       f.z = tree.z + Math.cos(f.swingAngle) * f.swingFar;
@@ -372,14 +433,25 @@ export function step(old: BrawlState, inputs: Input[]): { state: BrawlState; eve
       const [tx, tz] = [Math.cos(f.swingAngle) * f.swingDir, -Math.sin(f.swingAngle) * f.swingDir];
       f.facing = Math.atan2(tx, tz);
       f.vx = tx * speed; f.vz = tz * speed;
-      if (input.swing && --f.swingLeft > 0) continue;
+      if (input.swing) f.grip = 0; else if (f.grip > 0) f.grip--;
+      if ((input.swing || f.grip > 0) && --f.swingLeft > 0) continue;
+      let [dx, dz] = [tx, tz];
+      if (push > 0.15) { // you cannot fly through the trunk, so pushing toward it slides you past it
+        const [nx, nz] = [Math.sin(f.swingAngle), Math.cos(f.swingAngle)];
+        const into = Math.min(0, ix * nx + iz * nz);
+        const [wx, wz] = [ix - nx * into, iz - nz * into];
+        const size = Math.hypot(wx, wz);
+        if (size > push * 0.3) { dx = wx / size; dz = wz / size; }
+      }
+      f.swingLast = f.swing;
       f.swing = -1;
-      f.swingRest = SWING.rest;
-      f.dash = SWING.fling; f.dashX = tx; f.dashZ = tz; f.flung = true;
+      f.swingRest = f.chain >= LEAP.most ? LEAP.rest : SWING.rest;
+      f.dash = SWING.fling; f.dashX = dx; f.dashZ = dz; f.flung = true;
+      f.leap = -1;
+      f.facing = Math.atan2(dx, dz);
       f.safe = SWING.safe;
       f.struck = [];
       events.push({ type: 'fling', id: f.id });
-      shake(state, tree, f.id, events);
       continue;
     }
     if (f.y > 0) f.y = Math.max(0, f.y - 3.6 * DT);
@@ -400,6 +472,16 @@ export function step(old: BrawlState, inputs: Input[]): { state: BrawlState; eve
       f.facing = angle;
       events.push({ type: 'dash', id: f.id, angle });
     }
+    const next = f.flung && f.stun === 0 && input.dash ? nextTree(state, f, push > 0.15 ? Math.atan2(ix, iz) : f.facing) : null;
+    if (next) {
+      f.leap = next.tree;
+      f.dash = Math.ceil(next.far / LEAP.speed / DT) + 6; // a little spare, in case something is in the way
+      f.dashX = Math.sin(next.angle);
+      f.dashZ = Math.cos(next.angle);
+      f.facing = next.angle;
+      f.struck = [];
+      events.push({ type: 'leap', id: f.id });
+    }
     if (f.stun > 0) {
       f.stun--;
       const drag = 1 - (f.slipping ? 1.2 : 3.3) * DT;
@@ -408,34 +490,41 @@ export function step(old: BrawlState, inputs: Input[]): { state: BrawlState; eve
     } else if (f.dash > 0) {
       if (!f.flung && f.dash === DASH.ticks - DASH.safeAt) f.safe = f.dash + DASH.grace;
       f.dash--;
-      const speed = f.dash === 0 ? build.speed : f.flung ? SWING.flingSpeed : 5.8 + build.speed * 0.8; // ends at running pace, so there is no slide
+      const speed = f.dash === 0 ? build.speed : f.leap >= 0 ? LEAP.speed : f.flung ? SWING.flingSpeed : 5.8 + build.speed * 0.8; // ends at running pace, so there is no slide
       f.vx = f.dashX * speed;
       f.vz = f.dashZ * speed;
-      if (f.dash === 0) f.flung = false;
+      if (f.dash === 0) { f.flung = false; f.leap = -1; }
+      else if (f.leap >= 0) {
+        f.y += (SWING.height - f.y) * 0.25;
+        const t = TREES[f.leap];
+        if ((t.x - f.x) * f.dashX + (t.z - f.z) * f.dashZ <= LEAP.speed * DT && distance(f, t) < ringOf(f, f.leap) + 0.5) { // right beside it
+          f.chain++;
+          f.grip = LEAP.grip;
+          grab(f, f.leap, f.dashX, f.dashZ);
+          continue;
+        }
+      } else if (!f.flung && input.swing && f.swingRest === 0) { // a dash can end on a tree
+        const tree = treeInReach(f);
+        if (tree >= 0) { f.chain = 0; grab(f, tree, f.dashX, f.dashZ); continue; }
+      }
     } else {
-      const pace = build.speed * 1.18 * (f.act ? 0.5 : 1) * (f.fast > 0 ? DUST.speed : f.zoom > 0 ? ZOOM.speed : 1) * (f.mogged ? MOG.slow : 1) * (f.tangled > 0 ? YANK.slow : 1);
+      const pace = build.speed * 1.18 * (f.act ? 0.5 : 1) * (f.fast > 0 ? DUST.speed : 1) * (f.mogged ? MOG.slow : 1) * (f.tangled > 0 ? YANK.slow : 1);
       const grip = Math.min(1, (f.fast > 0 ? 6 : 11) * DT); // too fast to turn sharply
       f.vx += (ix * pace - f.vx) * grip;
       f.vz += (iz * pace - f.vz) * grip;
       if (push > 0.15 && !f.act) f.facing += turnTo(f.facing, Math.atan2(ix, iz)) * Math.min(1, 16 * DT);
       const tree = input.swing && !f.act && f.swingRest === 0 ? treeInReach(f) : -1;
       if (tree >= 0) {
-        const t = TREES[tree];
-        f.swing = tree;
-        f.swingAngle = Math.atan2(f.x - t.x, f.z - t.z);
-        f.swingFar = distance(f, t);
-        f.swingLeft = SWING.ticks;
-        // Go round whichever way you were already heading.
-        const [hx, hz] = push > 0.15 ? [ix, iz] : [Math.sin(f.facing), Math.cos(f.facing)];
-        f.swingDir = Math.cos(f.swingAngle) * hx - Math.sin(f.swingAngle) * hz >= 0 ? 1 : -1;
-        f.stats.swings++;
-        events.push({ type: 'swing', id: f.id });
+        f.chain = 0;
+        if (push > 0.15) grab(f, tree, ix, iz); else grab(f, tree, Math.sin(f.facing), Math.cos(f.facing));
         continue;
       }
       if (!f.act && input.hit) {
         const foe = nearestFoe(state, f, reachOf(f) + BODY * 2);
         const turn = foe ? turnTo(f.facing, Math.atan2(foe.x - f.x, foe.z - f.z)) : 9;
         f.act = 'slap';
+        f.ambush = f.veil > 0;
+        reveal(f, events);
         f.at = 0;
         f.struck = [];
         f.arm = 1 - f.arm;
@@ -515,9 +604,10 @@ export function step(old: BrawlState, inputs: Input[]): { state: BrawlState; eve
     const gap = distance(by, to) || 0.001;
     const [dx, dz] = [(to.x - by.x) / gap, (to.z - by.z) / gap];
     if (kick) {
-      strike(by, to, by.dashX, by.dashZ, 6.5 * Math.sqrt(more), 14 * more, 'kick');
+      reveal(by, events);
+      strike(by, to, by.dashX, by.dashZ, 6.5 * Math.sqrt(more), (LEAP.kick + LEAP.harder * by.chain) * more, 'kick');
     } else {
-      strike(by, to, dx, dz, build.shove * 1.15 * Math.sqrt(more), (4 + build.power * 1.5) * more, 'slap', build.stun);
+      strike(by, to, dx, dz, build.shove * 1.15 * Math.sqrt(more), (4 + build.power * 1.5) * more * (by.ambush ? VEIL.backstab : 1), 'slap', build.stun);
     }
   }
 
@@ -541,10 +631,21 @@ export function step(old: BrawlState, inputs: Input[]): { state: BrawlState; eve
     for (const v of alive) {
       const gap = distance(v, m) || 0.001;
       if (v.id === m.owner || up(v) || gap > METEOR.radius + BODY * 0.5) continue;
-      strike(fighters[m.owner], v, (v.x - m.x) / gap, (v.z - m.z) / gap, 7, 34, 'meteor');
+      strike(fighters[m.owner], v, (v.x - m.x) / gap, (v.z - m.z) / gap, 7, 34, 'meteor', gap <= METEOR.core + BODY * 0.5 ? METEOR.stun : 0);
     }
   }
   state.meteors = state.meteors.filter((m) => m.left > 0);
+  if (tick >= Math.max(state.nextCoconut, 2 * TICKS) && !state.over) {
+    // Where everyone happens to be is what makes every duel different, while a replay still matches.
+    const random = makeRandom(fighters.reduce((sum, f) => sum * 31 + Math.round((f.x + f.z * 3) * 1000), tick) | 0);
+    if (state.nextCoconut > 0) {
+      const living = fighters.filter((f) => !f.out);
+      const f = living[Math.floor(random() * living.length)];
+      const tree = random() < 0.75 ? TREES.reduce((a, b) => (distance(a, f) <= distance(b, f) ? a : b)) : TREES[Math.floor(random() * TREES.length)];
+      dropCoconut(state, tree, events);
+    }
+    state.nextCoconut = tick + Math.round((COCONUT.soonest + (COCONUT.latest - COCONUT.soonest) * random()) * TICKS);
+  }
   for (const c of state.coconuts) {
     if (--c.left > 0) continue;
     let missed = true;
@@ -552,7 +653,7 @@ export function step(old: BrawlState, inputs: Input[]): { state: BrawlState; eve
       const gap = distance(v, c) || 0.001;
       if (up(v) || gap > COCONUT.radius + BODY * 0.5) continue;
       missed = false;
-      strike(fighters[c.owner], v, (v.x - c.x) / gap, (v.z - c.z) / gap, 2.6, COCONUT.damage, 'coconut', COCONUT.stun);
+      strike(v, v, (v.x - c.x) / gap, (v.z - c.z) / gap, 2.6, COCONUT.damage, 'coconut', COCONUT.stun);
     }
     if (missed) { put(state, 'coconut', c); events.push({ type: 'land', x: c.x, z: c.z }); } // whole, and ready to be picked up
     else events.push({ type: 'crack', x: c.x, z: c.z });
@@ -604,7 +705,7 @@ export function step(old: BrawlState, inputs: Input[]): { state: BrawlState; eve
       events.push({ type: 'return', id: f.id });
       continue;
     }
-    Object.assign(f, { out: true, health: 0, wait: TICKS, shield: 0, pound: 0, tangled: 0, zoom: 0, frenzy: 0, healing: 0, stun: 0, slipping: false, act: null, dash: 0, flung: false, swing: -1, safe: 0, daze: 0, fast: 0, jelly: 0, burger: 0, mog: 0, mogged: false });
+    Object.assign(f, { out: true, health: 0, wait: TICKS, shield: 0, pound: 0, tangled: 0, stretch: 0, frenzy: 0, veil: 0, ambush: false, healing: 0, stun: 0, slipping: false, act: null, dash: 0, flung: false, swing: -1, safe: 0, daze: 0, fast: 0, jelly: 0, burger: 0, mog: 0, mogged: false });
     state.order.push(f.id);
   }
   const left = fighters.filter((f) => !f.out);
@@ -639,6 +740,13 @@ function litter(state: BrawlState, seed: number, start = false) {
   if (at) put(state, kinds[state.made % kinds.length], at);
 }
 
+/** Whoever was invisible can be seen again. */
+function reveal(f: Fighter, events: BrawlEvent[]) {
+  if (f.veil === 0) return;
+  f.veil = 0;
+  events.push({ type: 'reveal', id: f.id });
+}
+
 /** Pays for a powerup, which starts at once. */
 function craft(f: Fighter, power: PowerName, events: BrawlEvent[]) {
   for (const [item, n] of priceOf(power)) f.bag[item] -= n;
@@ -649,6 +757,7 @@ function craft(f: Fighter, power: PowerName, events: BrawlEvent[]) {
   if (power === 'jelly') f.jelly = JELLY.ticks;
   if (power === 'burger') f.burger = BURGER.ticks;
   if (power === 'pill') f.mog = MOG.ticks;
+  if (power === 'jetpack') reveal(f, events);
   if (power === 'jetpack') Object.assign(f, { jet: 'up', jetAt: 0, pound: 0, act: null, dash: 0, flung: false, safe: 0, vx: 0, vz: 0 });
 }
 
@@ -686,33 +795,33 @@ function slam(state: BrawlState, f: Fighter, type: 'crash' | 'stomp', radius: nu
 }
 
 /** Drops a coconut near a tree. More often than not it is aimed at where somebody close by is heading. */
-function shake(state: BrawlState, tree: { x: number; z: number; r: number }, owner: number, events: BrawlEvent[]) {
-  const seed = state.tick * 31 + owner;
-  const near = state.fighters.filter((f) => f.id !== owner && !f.out && !f.jet && f.swing < 0 && distance(f, tree) < COCONUT.sniff);
+function dropCoconut(state: BrawlState, tree: { x: number; z: number; r: number }, events: BrawlEvent[]) {
+  const seed = state.tick * 31;
+  const near = state.fighters.filter((f) => !f.out && !f.jet && f.swing < 0 && distance(f, tree) < COCONUT.sniff);
   const prey = near.length && makeRandom(seed)() < 0.7 ? near.reduce((a, b) => (distance(a, tree) <= distance(b, tree) ? a : b)) : null;
   const lead = COCONUT.ticks * DT * 0.6;
   const at = (prey && openSpot(state, { x: prey.x + prey.vx * lead, z: prey.z + prey.vz * lead }, 0, 0.5, seed)) ?? openSpot(state, tree, tree.r + 0.7, tree.r + 3, seed);
   if (!at) return;
-  state.coconuts.push({ key: state.tick * 40 + owner * 10 + 9, ...at, left: COCONUT.ticks, owner });
+  state.coconuts.push({ key: state.tick * 40 + 38, ...at, left: COCONUT.ticks });
   events.push({ type: 'coconut', ...at });
 }
 
 /** Who the star spell would land on. Monkeys whose special is about themselves are their own target. */
 function target(state: BrawlState, f: Fighter): Fighter | null {
   if (f.species === 'orangutan') return nearestFoe(state, f, YANK.range, true);
-  if (f.species === 'chimp') return nearestFoe(state, f, SWAP.range);
   return f;
 }
 
-function cast(state: BrawlState, f: Fighter, spell: SpellName, aim: number, strike: Strike, events: BrawlEvent[]) {
+function cast(state: BrawlState, f: Fighter, spell: SpellName, aim: number, far: number, strike: Strike, events: BrawlEvent[]) {
   f.mana -= manaFor(f, spell);
   f.cool[spell] = spell === 'comet' && f.frenzy > 0 ? 0 : Math.round(SPELLS[spell].rest * TICKS * (state.practice ? 0.5 : 1));
+  reveal(f, events);
   events.push({ type: 'cast', id: f.id, spell });
   const key = state.tick * 40 + f.id * 10;
   switch (spell) {
     case 'comet': {
       // Bend slightly toward whoever is closest to the line that was drawn.
-      const foes = state.fighters.filter((o) => o !== f && !o.out && !o.jet && distance(o, f) < 11).map((o) => turnTo(aim, Math.atan2(o.x - f.x, o.z - f.z)));
+      const foes = state.fighters.filter((o) => o !== f && !o.out && !o.jet && o.veil === 0 && distance(o, f) < 11).map((o) => turnTo(aim, Math.atan2(o.x - f.x, o.z - f.z)));
       const bend = foes.reduce((a, b) => (Math.abs(b) < Math.abs(a) ? b : a), 9);
       const angle = aim + (Math.abs(bend) < 0.3 ? bend : 0);
       if (f.swing < 0) f.facing = angle;
@@ -722,30 +831,28 @@ function cast(state: BrawlState, f: Fighter, spell: SpellName, aim: number, stri
     case 'shield': f.shield = SHIELD; return;
     case 'special': {
       if (f.species === 'gorilla') Object.assign(f, { pound: POUND.ticks, swing: -1, act: null, dash: 0, flung: false });
-      if (f.species === 'gibbon') f.zoom = ZOOM.ticks;
+      if (f.species === 'gibbon') f.stretch = STRETCH.ticks;
+      if (f.species === 'chimp') Object.assign(f, { veil: VEIL.ticks, act: null });
       if (f.species === 'capuchin') { f.frenzy = FRENZY.ticks; f.cool.comet = 0; }
       const foe = target(state, f)!;
       if (foe === f) return;
       const gap = distance(f, foe) || 0.001;
-      if (f.species === 'orangutan') { // hard enough to end up within arm's reach, whatever they weigh
-        const pull = Math.max(0, gap - 1) * 3.9 * BUILDS[foe.species].weight;
-        if (strike(f, foe, (f.x - foe.x) / gap, (f.z - foe.z) / gap, pull, YANK.damage, 'yank', YANK.stun)) foe.tangled = foe.stun + YANK.tangle;
-      } else if (strike(f, foe, 0, 0, 0, SWAP.damage, 'swap', SWAP.stun)) {
-        [f.x, foe.x, f.z, foe.z] = [foe.x, f.x, foe.z, f.z];
-        [f.y, foe.y] = [foe.y, f.y];
-        Object.assign(f, { swing: -1, dash: 0, flung: false, vx: 0, vz: 0, facing: f.facing + Math.PI });
-      }
+      const pull = Math.max(0, gap - 1) * 3.9 * BUILDS[foe.species].weight; // hard enough to end up within arm's reach, whatever they weigh
+      if (strike(f, foe, (f.x - foe.x) / gap, (f.z - foe.z) / gap, pull, YANK.damage, 'yank', YANK.stun)) foe.tangled = foe.stun + YANK.tangle;
       return;
     }
     case 'heal': f.healing = HEAL.ticks; events.push({ type: 'healed', id: f.id }); return;
-    case 'wall':
-      // A gentle curve, around a point behind the caster.
+    case 'wall': {
+      // A gentle curve that bulges away from the caster, with its middle where it was drawn.
+      const way = far > 0 ? aim : f.facing;
+      const back = (far > 0 ? Math.min(WALL.range, Math.max(WALL.near, far)) : 1.45) - 2.4;
       for (let i = 0; i < WALL.stones; i++) {
-        const angle = f.facing + (i - (WALL.stones - 1) / 2) * 0.28;
-        const [bx, bz] = [f.x - Math.sin(f.facing) * 0.95, f.z - Math.cos(f.facing) * 0.95];
+        const angle = way + (i - (WALL.stones - 1) / 2) * 0.28;
+        const [bx, bz] = [f.x + Math.sin(way) * back, f.z + Math.cos(way) * back];
         state.walls.push({ key: key + i, x: bx + Math.sin(angle) * 2.4, z: bz + Math.cos(angle) * 2.4, left: WALL.ticks, angle });
       }
       return;
+    }
     case 'meteor': {
       const foe = nearestFoe(state, f, 9);
       state.meteors.push({ key, x: foe?.x ?? f.x + Math.sin(f.facing) * 3, z: foe?.z ?? f.z + Math.cos(f.facing) * 3, left: METEOR.ticks, owner: f.id });

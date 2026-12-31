@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { BODY, COCONUT, DASH, JET, METEOR, MOG, TREES, WALL, WORLD, fireRadius, reachOf, type BrawlState, type Fighter } from '../engine/brawl.ts';
+import { BODY, COCONUT, DASH, JET, METEOR, MOG, TREES, WALL, WORLD, fireRadius, nextTree, reachOf, type BrawlState, type Fighter } from '../engine/brawl.ts';
 import { BUILDS } from '../engine/builds.ts';
 import { POWER_LIST, SHOPS, canMake } from '../engine/shop.ts';
 import { SPELLS } from '../engine/spells.ts';
@@ -30,6 +30,18 @@ export interface Insets { top: number; right: number; bottom: number; left: numb
 interface Tag { root: HTMLElement; bar: HTMLElement }
 
 /** The 3D world: forest, monkeys, spells and camera. It knows nothing about the rules. */
+/** A big lumpy stone. */
+const BOULDER = (() => {
+  const shape = facet(new THREE.IcosahedronGeometry(1.15, 1));
+  const spots = shape.getAttribute('position');
+  for (let i = 0; i < spots.count; i++) { // the same lump at every corner that meets there, so nothing tears open
+    const [x, y, z] = [spots.getX(i), spots.getY(i), spots.getZ(i)];
+    const lump = 1 + Math.sin(x * 5.1 + y * 3.7) * Math.cos(z * 4.3 - y * 2.9) * 0.14;
+    spots.setXYZ(i, x * lump, y * lump, z * lump);
+  }
+  return shape;
+})();
+
 export class Arena {
   readonly screen: RetroScreen;
   private me = 0; // whose screen this is
@@ -171,6 +183,27 @@ export class Arena {
 
   monkey(id: number) { return this.monkeys[id]; }
 
+  /** Invisible to the player. You see yourself, and ghosts see everything. */
+  unseen(state: BrawlState, id: number) { return state.fighters[id].veil > 0 && id !== this.me && !state.fighters[this.me]?.out; }
+
+  /** A meteor has landed: the boulder sits in the ground for a moment and then sinks away. */
+  boulder(x: number, z: number) {
+    const m = new THREE.Mesh(BOULDER, this.stone);
+    m.rotation.set(x, z, 0.4);
+    this.landed.push({ m, x, z, at: performance.now() });
+    this.scene.add(m);
+  }
+  private landed: { m: THREE.Mesh; x: number; z: number; at: number }[] = [];
+
+  /** The player is drawing a wall, so show how far away it can go. */
+  placing = false;
+  /** The spot under a point of the screen, at about half the height of a wall, so the stones come up right behind the drawing. */
+  ground(x: number, y: number): { x: number; z: number } {
+    const way = new THREE.Vector3((x / this.screen.width) * 2 - 1, 1 - (y / this.screen.height) * 2, 0.5).unproject(this.camera).sub(this.camera.position);
+    const t = way.y < -1e-4 ? (0.6 - this.camera.position.y) / way.y : 1e3;
+    return { x: this.camera.position.x + way.x * t, z: this.camera.position.z + way.z * t };
+  }
+
   // ---- During a duel --------------------------------------------------------------
 
   /** Shows a moment between two steps of the duel, so movement is smooth on any screen. */
@@ -184,38 +217,39 @@ export class Arena {
       const mix = (key: 'x' | 'y' | 'z') => before[key] + (f[key] - before[key]) * part;
       const [x, y, z] = [mix('x'), mix('y'), mix('z')];
       const model = this.monkeys[id];
-      model.root.visible = true;
+      const gone = this.unseen(state, id); // nothing at all may give them away
+      model.root.visible = !gone;
+      if (!f.out) model.veil(f.veil > 0);
       const total = BUILDS[f.species].swing;
       const kind = poseOf(f);
       model.drive({
         x, y, z, facing: f.facing, speed: Math.hypot(f.vx, f.vz), kind, arm: f.arm,
         progress: f.act ? Math.min(1, (f.at + part) / total) : 0,
-        reach: (kind === 'swing' ? f.swingFar - TREES[f.swing].r : reachOf(f)) / (f.burger > 0 ? BIG : f.mogged ? SMALL : 1), side: f.swingDir,
-        fast: f.fast > 0 || f.zoom > 0, jelly: f.jelly > 0, big: f.burger > 0, mog: f.mog > 0, mogged: f.mogged, dazed: (f.daze > 0 || f.stomped) && f.stun > 0, jet: f.jet,
+        reach: (kind === 'swing' ? f.swingFar - TREES[f.swing].r : reachOf(f)) / (f.burger > 0 ? BIG : f.mogged ? SMALL : 1), side: f.swingDir, stretched: f.stretch > 0,
+        fast: f.fast > 0, jelly: f.jelly > 0, big: f.burger > 0, mog: f.mog > 0, mogged: f.mogged, dazed: (f.daze > 0 || f.stomped) && f.stun > 0, jet: f.jet,
       });
       if (!f.out) model.shine(f.safe > 0);
-      if (time - this.puffed[id] > 0.06 && (((f.fast > 0 || f.zoom > 0) && Math.hypot(f.vx, f.vz) > 2) || f.frenzy > 0 || (f.jet && f.jet !== 'aim'))) {
+      if (!gone && time - this.puffed[id] > 0.06 && ((f.fast > 0 && Math.hypot(f.vx, f.vz) > 2) || f.frenzy > 0 || (f.jet && f.jet !== 'aim'))) {
         this.puffed[id] = time;
         const at = new THREE.Vector3(x, y, z);
         if (f.jet) this.fx.smoke(at, '#d8cfc6', 2, 0, 0.25);
         else if (f.fast > 0) this.fx.powder(at, 7, 0.3);
-        else if (f.zoom > 0) this.fx.smoke(at, SPELLS.special.color, 1, 0, 0.3);
         else this.fx.chunks(at.setY(y + 0.5), SPELLS.comet.color, 1, 0.5); // sparks
       }
       const bubble = this.shields[id];
-      bubble.visible = f.shield > 40 || (f.shield > 0 && Math.sin(time * 40) > 0); // flickers before it goes
+      bubble.visible = !gone && (f.shield > 40 || (f.shield > 0 && Math.sin(time * 40) > 0)); // flickers before it goes
       bubble.position.set(x, y + 0.55, z);
       bubble.rotation.y = time;
       const knot = this.vines[id];
-      knot.visible = f.tangled > 40 || (f.tangled > 0 && Math.sin(time * 40) > 0);
+      knot.visible = !gone && (f.tangled > 40 || (f.tangled > 0 && Math.sin(time * 40) > 0));
       knot.position.set(x, y, z);
-      this.rings[id].visible = this.shadows[id].visible = !f.out && !f.jet;
+      this.rings[id].visible = this.shadows[id].visible = !f.out && !f.jet && !gone;
       this.rings[id].position.set(x, 0.05, z);
       // The ring shrinks away on a dash and is back to full size when the next one is ready.
       const charge = 1 - f.rest / DASH.rest;
       this.rings[id].scale.setScalar(charge === 1 ? 1 : 0.35 + charge * 0.5);
       const aura = this.auras[id];
-      aura.visible = f.mog > 0 && !f.jet && (f.mog > 60 || Math.sin(time * 40) > 0);
+      aura.visible = !gone && f.mog > 0 && !f.jet && (f.mog > 60 || Math.sin(time * 40) > 0);
       aura.position.set(x, 0.07, z);
       aura.rotation.y = time * 0.7;
       aura.scale.setScalar(1 + Math.sin(time * 5) * 0.015);
@@ -226,15 +260,15 @@ export class Arena {
         this.arrow.rotation.y = time * 2;
         (this.arrow.material as RetroMaterial).uniforms.color.value.set(TEAM[id]);
         // Follow the player, leaning toward whoever is closest.
-        const foe = state.fighters.filter((o) => o.id !== id && !o.out).map((o) => ({ o, d: Math.hypot(o.x - x, o.z - z) })).sort((a, b) => a.d - b.d)[0];
+        const foe = state.fighters.filter((o) => o.id !== id && !o.out && o.veil === 0).map((o) => ({ o, d: Math.hypot(o.x - x, o.z - z) })).sort((a, b) => a.d - b.d)[0];
         const lean = foe && foe.d < 9 && !f.jet ? 0.3 : 0;
         this.look.set(x + (foe ? foe.o.x - x : 0) * lean, 0.5, z + (foe ? foe.o.z - z : 0) * lean);
         this.home.copy(this.look).addScaledVector(VIEW, this.distance() * (this.back = f.jet && f.jet !== 'drop' ? 1.4 : 1));
         this.screen.setFog(this.distance() * this.back + 1);
       }
     });
-    this.watch = state.fighters.filter((f) => !f.out || f.id === this.me);
-    this.scenery.stare(state.fighters.filter((f) => !f.out));
+    this.watch = state.fighters.filter((f) => (!f.out && !this.unseen(state, f.id)) || f.id === this.me);
+    this.scenery.stare(state.fighters.filter((f) => !f.out && f.veil === 0));
     this.scenery.burn(fireRadius(state));
     this.showMagic(old, state, part, time);
     for (const [peel, model] of this.peels) {
@@ -245,7 +279,7 @@ export class Arena {
       const f = state.fighters[id];
       const far = this.pin(root, f.x, (f.jet ? 0 : f.y) + 1.75, f.z);
       root.classList.toggle('far', far);
-      root.hidden = f.out || id === this.me;
+      root.hidden = f.out || id === this.me || this.unseen(state, id);
       bar.style.setProperty('--full', String(f.health / BUILDS[f.species].health));
     });
     this.showSign(state.fighters[this.me], state.over);
@@ -317,20 +351,24 @@ export class Arena {
         const shade = new THREE.Mesh(facet(new THREE.CircleGeometry(1, 20).rotateX(-Math.PI / 2)), retro({ color: '#ff3a2a', glow: true, opacity: 0.35 }));
         shade.position.y = 0.05;
         const rock = new THREE.Group();
-        rock.add(new THREE.Mesh(facet(new THREE.DodecahedronGeometry(0.52)), retro({ color: '#a0605a' })));
-        for (let i = 1; i < 4; i++) ball(rock, 0.46 - i * 0.09, i % 2 ? '#ff8a3a' : '#ffd05a', 0.7).position.set(i * 0.16, i * 0.36, -i * 0.1);
-        g.add(mark, shade, rock);
+        const stone = new THREE.Mesh(BOULDER, this.stone);
+        rock.add(stone);
+        for (let i = 0; i < 6; i++) ball(rock, 0.5 - i * 0.06, i % 2 ? '#ff8a3a' : '#ffd05a', 0.6).position.set(Math.sin(i * 2.4) * 0.45, 1 + i * 0.42, Math.cos(i * 2.4) * 0.45);
+        const core = new THREE.Mesh(facet(new THREE.TorusGeometry(METEOR.core, 0.05, 4, 14).rotateX(Math.PI / 2)), retro({ color: '#ffd05a', glow: true }));
+        core.position.y = 0.07;
+        g.add(mark, shade, rock, core);
         return g;
       });
       const t = Math.min(1, 1 - (m.left - part) / METEOR.ticks);
       o.position.set(m.x, 0, m.z);
       o.children[1].scale.setScalar(Math.max(0.01, t * METEOR.radius)); // the circle fills as it comes
-      o.children[2].position.set(2.6 * (1 - t), 6.5 * (1 - t) + 0.3, -1.6 * (1 - t));
+      o.children[2].position.set(0, 9 * (1 - t ** 1.4) + 0.6, -1.5 * (1 - t)); // out of the sky, faster and faster
+      (o.children[2] as THREE.Group).children[0].rotation.set(time * 2.2, m.key, time * 1.3);
     }
     for (const c of state.coconuts) {
       const o = get(c.key, () => {
         const g = new THREE.Group();
-        const mark = new THREE.Mesh(facet(new THREE.TorusGeometry(1, 0.09, 4, 14).rotateX(Math.PI / 2)), retro({ color: '#ffe9c0', glow: true }));
+        const mark = new THREE.Mesh(facet(new THREE.TorusGeometry(1, 0.045, 4, 18).rotateX(Math.PI / 2)), retro({ color: '#ffe9c0', glow: true }));
         mark.position.y = 0.05;
         const shade = new THREE.Mesh(facet(new THREE.CircleGeometry(0.2, 10).rotateX(-Math.PI / 2)), retro({ color: '#120b0a', glow: true, opacity: 0.6 }));
         shade.position.y = 0.045;
@@ -339,10 +377,23 @@ export class Arena {
       });
       const t = Math.min(1, 1 - (c.left - part) / COCONUT.ticks);
       o.position.set(c.x, 0, c.z);
-      o.children[0].scale.setScalar(0.62 - t * 0.27); // a small ring that closes in
+      o.children[0].scale.setScalar(COCONUT.radius * (1.25 - t * 0.25)); // a ring that closes in on the spot where it hurts
       o.children[1].scale.setScalar(Math.max(0.01, t));
       o.children[2].position.y = 0.19 + 9 * (1 - t * t); // speeds up as it falls
       o.children[2].rotation.set(time * 7, time * 3, 0);
+    }
+    const flying = state.fighters[this.me];
+    if (this.placing && flying && !flying.out) {
+      const o = get(-3e6, () => new THREE.Mesh(facet(new THREE.TorusGeometry(WALL.range, 0.05, 4, 32).rotateX(Math.PI / 2)), retro({ color: SPELLS.wall.color, glow: true })));
+      const was = old.fighters[this.me];
+      o.position.set(was.x + (flying.x - was.x) * part, 0.07, was.z + (flying.z - was.z) * part);
+    }
+    const next = flying && !flying.out ? nextTree(state, flying, flying.facing) : null;
+    if (next) { // a ring around the tree you could dash to
+      const t = TREES[next.tree];
+      const o = get(-2e6, () => new THREE.Mesh(facet(new THREE.TorusGeometry(1, 0.08, 4, 18).rotateX(Math.PI / 2)), retro({ color: TEAM[this.me], glow: true })));
+      o.position.set(t.x, 1.1, t.z);
+      o.scale.set(t.r + 0.3, 1, t.r + 0.3);
     }
     for (const item of state.items) {
       const o = get(item.key, () => buildItem(item.kind));
@@ -408,12 +459,13 @@ export class Arena {
   flash(color: string, amount: number) { if (!CALM) { this.flashColor.set(color); this.flashing = amount; } }
 
   /** Floating comic-book words and damage numbers. */
-  pop(x: number, y: number, z: number, text: string, kind = '') {
+  pop(x: number, y: number, z: number, text: string, kind = '', color = '') {
     const p = this.project(new THREE.Vector3(x, y, z));
     if (p.behind || p.x < -30 || p.x > this.screen.width + 30 || p.y < -30 || p.y > this.screen.height + 30) return; // off screen
     const el = document.createElement('div');
     el.className = `pop ${kind}`;
     el.textContent = text;
+    el.style.color = color;
     el.style.top = `${p.y}px`;
     el.style.setProperty('--tilt', `${(Math.random() - 0.5) * 24}deg`);
     this.pops.append(el);
@@ -478,6 +530,12 @@ export class Arena {
   private update(now: number, dt: number) {
     const time = now / 1000;
     for (const m of this.monkeys) m.update(now);
+    this.landed = this.landed.filter((b) => {
+      const t = (now - b.at) / 1000;
+      b.m.position.set(b.x, 0.35 - Math.max(0, t - 0.45) * 3, b.z);
+      if (t > 1) this.scene.remove(b.m);
+      return t <= 1;
+    });
     if (this.closeUp) this.rings.forEach((r, i) => {
       r.visible = this.shadows[i].visible = this.monkeys[i].root.visible;
       r.scale.setScalar(1);

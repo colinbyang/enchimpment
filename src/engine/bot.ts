@@ -1,4 +1,4 @@
-import { BODY, IDLE, JET, atShop, MANA, TICKS, clear, fireRadius, manaFor, nearestFoe, reachOf, solids, treeInReach, type BrawlState, type Fighter, type Input } from './brawl.ts';
+import { BODY, COCONUT, IDLE, JET, atShop, MANA, TICKS, clear, fireRadius, manaFor, nearestFoe, nextTree, reachOf, solids, treeInReach, type BrawlState, type Fighter, type Input } from './brawl.ts';
 import { BUILDS } from './builds.ts';
 import { POCKET, POWER_LIST, SHOPS, canMake } from './shop.ts';
 import type { SpellName } from './spells.ts';
@@ -15,6 +15,7 @@ export class Bot {
   private hesitate = 0;   // ticks before it reacts to a chance to slap
   private muse: number;   // ticks until it has "drawn" its next spell
   private hanging = 0;    // ticks it means to keep swinging
+  private chained = 0;    // trees it has caught in a row
   private shopping = false; // in the mood to gather things
   private seen = new Set<number>(); // fireballs it has already made up its mind about
 
@@ -27,8 +28,12 @@ export class Bot {
   decide(state: BrawlState): Input {
     const { random } = this;
     const me = state.fighters[this.id];
-    const others = state.fighters.filter((f) => !f.out && !f.jet && f.id !== me.id);
-    if (others.length === 0) return IDLE;
+    const others = state.fighters.filter((f) => !f.out && !f.jet && f.veil === 0 && f.id !== me.id);
+    if (others.length === 0) {
+      if (me.jet || !state.fighters.some((f) => f.veil > 0 && f !== me)) return IDLE;
+      const far = Math.hypot(me.x, me.z) || 1; // somebody is out there: keep moving, around the middle
+      return { ...IDLE, x: (-me.z / far) * this.circle, z: (me.x / far) * this.circle };
+    }
     if (this.rethink-- <= 0 || !others.some((f) => f.id === this.target)) {
       this.rethink = Math.round((1.5 + random() * 2.5) * TICKS);
       this.target = random() < 0.6 ? nearestFoe(state, me)!.id : pick(others, random).id;
@@ -43,14 +48,21 @@ export class Bot {
     const out = Math.hypot(me.x, me.z) || 0.01;
     if (me.out) return { ...IDLE, x: dx / Math.max(1, gap), z: dz / Math.max(1, gap), hit: gap < 0.7 && random() < 0.08 };
     if (me.jet) return { ...IDLE, x: dx / Math.max(0.8, gap), z: dz / Math.max(0.8, gap), hit: gap < 1 && me.jetAt < JET.aim && random() < 0.07 };
-    if (me.swing >= 0) return { ...IDLE, swing: this.hanging-- > 0 };
+    if (me.swing >= 0) {
+      if (me.chain > this.chained) this.hanging = 12 + random() * 35;
+      this.chained = me.chain;
+      return { ...IDLE, x: dx / gap, z: dz / gap, swing: this.hanging-- > 0 };
+    }
+    // Flying off a tree: now and then it is quick enough to reach the next one.
+    if (me.flung) return { ...IDLE, x: dx / gap, z: dz / gap, dash: random() < 0.025 && nextTree(state, me, Math.atan2(dx, dz)) !== null };
+    this.chained = 0;
 
     if (me.stun > 0 && me.hitAt === state.tick && random() < 0.2) return { ...IDLE, x: -dx / gap, z: -dz / gap, dash: true }; // sometimes its timing is perfect
 
     const sees = clear(state, me, foe);
     const low = me.health < BUILDS[me.species].health * 0.35;
     const reach = reachOf(me);
-    const like = me.burger > 0 || me.mog > 0 ? 1 : foe.mog > 0 ? 5 : low ? 5.5 : Math.max(reach * 0.75 + BODY, this.brave);
+    const like = me.burger > 0 || me.mog > 0 || me.veil > 0 ? 1 : me.stretch > 0 ? reach * 0.75 + BODY : foe.mog > 0 ? 5 : low ? 5.5 : Math.max(reach * 0.75 + BODY, this.brave);
     const want = gap > like ? 1 : gap < like * 0.6 ? -0.7 : 0.05;
     let x = (dx / gap) * want - (dz / gap) * 0.45 * this.circle;
     let z = (dz / gap) * want + (dx / gap) * 0.45 * this.circle;
@@ -73,7 +85,7 @@ export class Bot {
     const danger = Math.max(0, (out - (Math.min(11, fireRadius(state)) - 1.2)) * 1.8);
     x -= (me.x / out) * danger; z -= (me.z / out) * danger;
     for (const m of state.meteors) if (m.owner !== me.id && m.left < 40) away(m, 1.9, 1.8);
-    for (const c of state.coconuts) if (c.left < 25) away(c, 1.1, 1);
+    for (const c of state.coconuts) if (c.left < 25) away(c, COCONUT.radius + 0.35, 1);
     // Walk around solid things: slide along their side instead of into them.
     for (const s of solids(state)) {
       const [sx, sz] = [s.x - me.x, s.z - me.z];
@@ -101,7 +113,7 @@ export class Bot {
     }
 
     let spell: SpellName | null = null;
-    if (me.daze === 0 && !me.stomped && me.burger === 0 && this.muse-- <= 0) {
+    if (me.daze === 0 && !me.stomped && me.burger === 0 && me.veil === 0 && this.muse-- <= 0) {
       const wish = this.choose(state, me, gap, sees, low);
       if (wish && me.mana >= manaFor(me, wish) && me.cool[wish] === 0) {
         spell = wish;
@@ -120,13 +132,13 @@ export class Bot {
         this.hesitate = Math.round((0.45 + random() * 0.9) * TICKS);
       }
     }
-    return { x, z, hit, swing: false, dash: false, spell, aim, buy };
+    return { x, z, hit, swing: false, dash: false, spell, aim, far: 1.6, buy }; // it puts a wall between the two of them
   }
 
   private choose(state: BrawlState, me: Fighter, gap: number, sees: boolean, low: boolean): SpellName | null {
     const { random } = this;
+    if (me.frenzy > 0) return sees || me.stun > 0 ? 'comet' : null; // it can't cast anything else
     if (me.stun > 0) return pick(['shield', 'zap', 'comet', 'special'], random); // anything to get away
-    if (me.frenzy > 0 && sees) return 'comet';
     if (low && me.healing === 0 && random() < 0.6) return 'heal';
     if (low && me.shield === 0 && random() < 0.5) return 'shield';
     if (me.mana < 45 && random() < 0.5) return null; // save up

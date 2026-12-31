@@ -5,7 +5,7 @@ import { holding, pack, unpack, type Packed, type Snapshot } from './protocol.ts
 // what the room will say. When the real answer comes in, it starts over from there and replays the buttons the room had not seen yet.
 
 /** Things of your own that are shown as soon as you do them, and not again when the room confirms them. */
-const OWN = new Set(['slap', 'dash', 'cast', 'swing', 'fling', 'fizzle', 'craft', 'free', 'perfect']);
+const OWN = new Set(['slap', 'dash', 'cast', 'swing', 'fling', 'leap', 'reveal', 'fizzle', 'craft', 'free', 'perfect']);
 const FORGET = 90;       // ticks after which a guess that never came true is forgotten
 const MOST_AHEAD = 60;   // never guess further ahead than a second
 
@@ -26,7 +26,7 @@ export class Predictor {
     this.old = this.state = start;
     this.me = me;
     this.drift = start.fighters.map(() => ({ x: 0, z: 0 }));
-    this.others = start.fighters.map(() => ({ x: 0, z: 0, hit: false, swing: false, dash: false, spell: null, aim: 0, buy: null }));
+    this.others = start.fighters.map(() => ({ x: 0, z: 0, hit: false, swing: false, dash: false, spell: null, aim: 0, far: 0, buy: null }));
   }
 
   /** One tick of your own. Answers what to show right away. */

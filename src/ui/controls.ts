@@ -27,17 +27,19 @@ export class Controls {
   private pressed: Record<Button, number> = { hit: -1000, swing: -1000, dash: -1000 };
   private stroke: { by: string; points: Point[] } | null = null; // `by` is the key, button or finger drawing it
   private mouse: Point = { x: innerWidth / 2, y: innerHeight / 2 };
-  private spell: { name: SpellName; aim: number } | null = null;
+  private spell: { name: SpellName; aim: number; far: number } | null = null;
   private order: PowerName | null = null;
   private ink: SVGPolylineElement;
   private tilt: number;
   private watch: (spell: SpellName | null, done: boolean) => void;
+  private place: (at: Point, finger: boolean) => { aim: number; far: number };
 
-  /** `watch` hears what the drawing looks like so far, and then what it turned out to be. */
-  constructor({ area, buttons, knob, ink }: Parts, binds: Binds, tilt: number, watch: (spell: SpellName | null, done: boolean) => void, signal: AbortSignal) {
+  /** `watch` hears what the drawing looks like so far, and then what it turned out to be. `place` turns a spot on the screen into one on the ground, seen from the player. */
+  constructor({ area, buttons, knob, ink }: Parts, binds: Binds, tilt: number, watch: (spell: SpellName | null, done: boolean) => void, place: Controls['place'], signal: AbortSignal) {
     this.ink = ink;
     this.tilt = tilt;
     this.watch = watch;
+    this.place = place;
     for (const a of ACTION_LIST) for (const code of binds[a]) this.codes.set(code, a);
 
     // Keys and mouse buttons.
@@ -134,7 +136,10 @@ export class Controls {
     this.showInk();
     const name = recognize(points);
     const end = points.at(-1)!;
-    if (name) this.spell = { name, aim: Math.atan2(end.x - points[0].x, (end.y - points[0].y) / this.tilt) };
+    const [xs, ys] = [points.map((p) => p.x), points.map((p) => p.y)];
+    const middle = { x: (Math.min(...xs) + Math.max(...xs)) / 2, y: (Math.min(...ys) + Math.max(...ys)) / 2 };
+    if (name === 'wall') this.spell = { name, ...this.place(middle, by.startsWith('finger')) };
+    else if (name) this.spell = { name, aim: Math.atan2(end.x - points[0].x, (end.y - points[0].y) / this.tilt), far: 0 };
     this.watch(name, true);
   }
 
@@ -152,6 +157,6 @@ export class Controls {
     const { spell, order } = this;
     this.spell = null;
     this.order = null;
-    return { x, z, hit: held.has('hit') || recent('hit'), swing: held.has('swing') || recent('swing'), dash: recent('dash'), spell: spell?.name ?? null, aim: spell?.aim ?? 0, buy: order };
+    return { x, z, hit: held.has('hit') || recent('hit'), swing: held.has('swing') || recent('swing'), dash: recent('dash'), spell: spell?.name ?? null, aim: spell?.aim ?? 0, far: spell?.far ?? 0, buy: order };
   }
 }

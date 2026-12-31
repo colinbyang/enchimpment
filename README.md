@@ -11,7 +11,7 @@
 | **What it is** | A 3D party game for 1 to 4 players: five rounds of about a minute, online or against bots, on a computer or a phone |
 | **Built with** | TypeScript, Three.js (3D graphics), Cloudflare Workers and Durable Objects (online rooms), Vite, Node's test runner |
 | **Hard parts** | Hiding internet delay, reading hand-drawn shapes, keeping five different characters fair |
-| **Checked by** | 57 automated tests, and a simulator that plays 800 bot matches in about 10 seconds |
+| **Checked by** | 68 automated tests, and a simulator that plays 800 bot matches in about 10 seconds |
 | **My role** | Game design, art direction, playtesting, voice recordings and every product decision. The code was written by an AI assistant working to my direction ([how that worked](#how-i-worked)) |
 
 **Contents:** [How I worked](#how-i-worked) · [Problems worth reading about](#problems-worth-reading-about) · [How it works, in plain words](#how-it-works-in-plain-words) · [Testing](#testing) · [Limits and next steps](#limits-and-next-steps) · [Run it yourself](#run-it-yourself) · [Game guide](#game-guide)
@@ -109,8 +109,8 @@ flowchart TB
 | Triangle | Meteor | It closes, and fills about half of its tightest box |
 | Circle | Shield | It closes, and fills more of the box than a triangle |
 | Star | Your monkey's special | It has at least four sharp points that turn the same way |
-| V | Stone Wall | One bend, pointing down |
-| Arrow up | Heal | One bend, pointing up |
+| V | Heal | One bend, pointing down |
+| Arrow up | Stone Wall | One bend, pointing up |
 
 **Why not machine learning?** With seven shapes this needs no training data, runs instantly in the browser, and when it gets one wrong you can see exactly why.
 
@@ -150,7 +150,7 @@ The four songs are lists of notes such as `A3 E4 A4 C5`, played by instruments b
 
 ## Testing
 
-`npm test` runs 57 tests. They read like the rules of the game, for example *"a dash right as a hit lands gets you out of it, but hammering the button does not"*. They cover:
+`npm test` runs 68 tests. They read like the rules of the game, for example *"a dash right as a hit lands gets you out of it, but hammering the button does not"*. They cover:
 
 - **The rules:** every spell, special, powerup and way to escape.
 - **Whole matches:** bots play to the end, nobody ends up inside a tree, and a replay gives the same result.
@@ -190,11 +190,16 @@ npm run build     # make the website and the room server in dist/
 | Move | WASD or arrows | Left thumb |
 | Slap | Left click or Space | SLAP, or tap the right side |
 | Swing around a tree | Hold F or E next to one | Hold SWING |
+| Chain to the next tree | Let go, dash in the air, hold F or E again | Let go of SWING, DASH, hold SWING again |
 | Dash (safe at the end of it) | Shift | DASH |
 | Cast a spell | Hold right click (or Q) and draw a shape | Draw a shape on the right side |
 | Order at a gnome hut | 1 to 6, or click | Tap |
 
-Letting go of a tree drops a coconut somewhere near it. A small ring marks the spot, and it hurts whoever is there. If it misses, you can pick it up.
+You let go of a tree in the direction you are pushing. A ring marks the tree a dash would take you to. The second tree makes you faster and your flying kick harder, and then you have to land. Get hit while you hang there and you fall off stunned.
+
+A stone wall rises where you draw it, up to about two monkeys away. A meteor drops a giant boulder on the nearest foe, and stuns them if its middle lands on them.
+
+Now and then a coconut falls out of a tree. A ring marks the spot, and it hurts whoever is there. If one misses, you can pick it up.
 
 Every key and mouse button can be changed under Options on the start screen.
 
@@ -210,9 +215,9 @@ Drawing a star casts a monkey's own special:
 |---|---|---|
 | Gorilla | Ground Pound | Hops and stomps the ground, stunning everyone close by for 2 seconds, or until they are hit |
 | Orangutan | Vine Yank | Pulls in the nearest foe and tangles their feet, so they walk at half speed |
-| Chimp | Switcheroo | Swaps places with the nearest foe and stuns them |
-| Gibbon | Zoomies | Runs much faster for 5 seconds |
-| Capuchin | Fire Frenzy | For 6 seconds fireballs need no rest and cost half |
+| Chimp | Vanish | Turns invisible for 4.5 seconds. Attacking gives him away, and that first slap hurts twice as much |
+| Gibbon | Long Arms | Reaches 1.4 times as far for 7 seconds |
+| Capuchin | Fire Frenzy | For 6 seconds fireballs need no rest and cost half, but he can cast nothing else |
 
 Slaps in a row stun less and push further each time, so no combo lasts forever. Being beaten up? Press dash right as a hit lands and you dash out of it, though the hit still hurts. Any spell you finish drawing also breaks you free, and nothing can hit you for a moment after. Only a ground pound holds you until it wears off or somebody hits you.
 
@@ -230,7 +235,7 @@ Walk over things to pick them up (five of each at most), then take them to one o
 | Black Pill | 4 mushrooms | For 8 seconds you mog: everyone near you shrinks, hides its face, moves at half speed and does half the damage |
 | Mushroom Dust | 2 mushrooms, 1 rock | Ridiculous speed for 7 seconds |
 
-Twigs, rocks and mushrooms lie around, coconuts only fall when someone swings (and tend to fall on people), and ghosts drop a banana with every peel.
+Twigs, rocks and mushrooms lie around, coconuts fall out of the trees (and tend to fall on people), and ghosts drop a banana with every peel.
 Prices are in `src/engine/shop.ts`. How long and how strong they are is at the top of `src/engine/brawl.ts`.
 
 </details>

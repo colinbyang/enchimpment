@@ -184,8 +184,8 @@ export class Effects {
   impact(at: THREE.Vector3) {
     this.shockwave(at, '#ffd05a', 2.6);
     this.shockwave(at, '#ff6a3a', 3.4, 90);
-    this.chunks(at, '#8a5250', 14, 1.5, 0, 'rock');
-    this.chunks(at, '#ffb03a', 12, 1.3);
+    for (const [color, count, force] of [['#8d8478', 16, 1.6], ['#6d655c', 12, 1.1]] as const) this.chunks(at, color, count, force, 0, 'rock');
+    this.chunks(at, '#ffb03a', 8, 1.3);
     this.smoke(at, '#6a5a78', 8, 0, 1.4);
   }
 

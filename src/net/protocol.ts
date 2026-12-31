@@ -17,8 +17,8 @@ export interface Card extends Look { name: string }
 /** One line in the list of who is in a room. */
 export interface Member extends Card { id: number; here: boolean; host: boolean; playing: boolean }
 export interface RoomInfo { code: string; you: number; members: Member[]; bots: boolean; busy: boolean } // `you` is the id of a member
-/** A press of the buttons, as short as it gets: number, x, z, buttons, spell, aim, order. */
-export type Packed = [number, number, number, number, number, number, number];
+/** A press of the buttons, as short as it gets: number, x, z, buttons, spell, aim, far, order. */
+export type Packed = [number, number, number, number, number, number, number, number];
 
 export type ToRoom =
   | { t: 'hello'; token: string; card: Card }
@@ -59,16 +59,16 @@ export function cleanCard(card: unknown): Card {
 
 const short = (n: number) => Math.round(n * 1000) / 1000;
 export function pack(seq: number, i: Input): Packed {
-  return [seq, short(i.x), short(i.z), (i.hit ? 1 : 0) | (i.swing ? 2 : 0) | (i.dash ? 4 : 0), i.spell ? SPELL_LIST.indexOf(i.spell) + 1 : 0, short(i.aim), i.buy ? POWER_LIST.indexOf(i.buy) + 1 : 0];
+  return [seq, short(i.x), short(i.z), (i.hit ? 1 : 0) | (i.swing ? 2 : 0) | (i.dash ? 4 : 0), i.spell ? SPELL_LIST.indexOf(i.spell) + 1 : 0, short(i.aim), short(i.far), i.buy ? POWER_LIST.indexOf(i.buy) + 1 : 0];
 }
 export function unpack(p: unknown): { seq: number; input: Input } | null {
-  if (!Array.isArray(p) || p.length !== 7 || !p.every((n) => typeof n === 'number' && Number.isFinite(n))) return null;
-  const [seq, x, z, buttons, spell, aim, buy] = p as Packed;
-  const far = Math.max(1, Math.hypot(x, z)); // nobody runs faster than full speed
-  return { seq, input: { x: x / far, z: z / far, hit: (buttons & 1) > 0, swing: (buttons & 2) > 0, dash: (buttons & 4) > 0, spell: SPELL_LIST[spell - 1] ?? null, aim, buy: POWER_LIST[buy - 1] ?? null } };
+  if (!Array.isArray(p) || p.length !== 8 || !p.every((n) => typeof n === 'number' && Number.isFinite(n))) return null;
+  const [seq, x, z, buttons, spell, aim, far, buy] = p as Packed;
+  const size = Math.max(1, Math.hypot(x, z)); // nobody runs faster than full speed
+  return { seq, input: { x: x / size, z: z / size, hit: (buttons & 1) > 0, swing: (buttons & 2) > 0, dash: (buttons & 4) > 0, spell: SPELL_LIST[spell - 1] ?? null, aim, far, buy: POWER_LIST[buy - 1] ?? null } };
 }
 /** What is still true of an input a tick later: directions and held buttons, but not a spell, a dash or an order. */
 export const holding = (i: Input): Input => ({ ...i, dash: false, spell: null, buy: null });
 /** Two inputs squeezed into one tick, without losing a press. */
-export const squeeze = (a: Input, b: Input): Input => ({ ...b, hit: a.hit || b.hit, dash: a.dash || b.dash, spell: b.spell ?? a.spell, aim: b.spell ? b.aim : a.aim, buy: b.buy ?? a.buy });
+export const squeeze = (a: Input, b: Input): Input => ({ ...b, hit: a.hit || b.hit, dash: a.dash || b.dash, spell: b.spell ?? a.spell, aim: b.spell ? b.aim : a.aim, far: b.spell ? b.far : a.far, buy: b.buy ?? a.buy });
 export { IDLE };

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { COCONUT, DASH, FIRE, IDLE, METEOR, POUND, SWING, TICKS, TREES, WALL, WORLD, clear, fireRadius, roundPoints, startBrawl, step, type BrawlEvent, type BrawlState, type Fighter, type Input } from '../src/engine/brawl.ts';
-import { BUILDS, type Species } from '../src/engine/builds.ts';
+import { COCONUT, DASH, FIRE, FRENZY, IDLE, LEAP, METEOR, POUND, STRETCH, SWING, TICKS, TREES, VEIL, WALL, WORLD, clear, fireRadius, roundPoints, startBrawl, step, type BrawlEvent, type BrawlState, type Fighter, type Input } from '../src/engine/brawl.ts';
+import { BUILDS, SPECIES_LIST, type Species } from '../src/engine/builds.ts';
 import { SPELLS, type SpellName } from '../src/engine/spells.ts';
 import { Bot } from '../src/engine/bot.ts';
 import { makeRandom } from '../src/engine/rng.ts';
@@ -89,12 +89,154 @@ test('letting go flings you, and you kick whoever is in the way', () => {
   assert.equal(events.filter((e) => e.type === 'hit' && e.cause === 'kick').length, 1);
 });
 
-test('letting go drops a coconut near the tree, which hurts whoever is under it', () => {
-  const { state, events } = run(swinging(20).state, [IDLE, IDLE], 1);
-  assert.ok(has(events, 'coconut') && state.coconuts.length === 1);
+test('you fly the way you push, but never through the trunk', () => {
+  const { state } = swinging(20);
+  const at = state.fighters[0];
+  const out = Math.atan2(at.x, at.z); // straight away from the tree, which stands at 0, 0
+  for (const turn of [-1.2, -0.5, 0, 0.5, 1.2]) {
+    const f = run(state, [{ ...IDLE, x: Math.sin(out + turn), z: Math.cos(out + turn) }, IDLE], 1).state.fighters[0];
+    assert.ok(Math.abs(f.dashX - Math.sin(out + turn)) < 0.1 && Math.abs(f.dashZ - Math.cos(out + turn)) < 0.1, String(turn));
+  }
+  for (const turn of [2, 2.8, Math.PI]) {
+    const f = run(state, [{ ...IDLE, x: Math.sin(out + turn), z: Math.cos(out + turn) }, IDLE], 1).state.fighters[0];
+    assert.ok(f.dashX * at.x + f.dashZ * at.z > -0.25, String(turn));
+  }
+});
+
+/** Swings around the big tree, lets go toward another one, and dashes after a few ticks of flight. */
+function chaining(dashAt: number, tree = 1, hold = true) {
+  let { state } = swinging(1);
+  const [t, events]: [typeof TREES[number], BrawlEvent[]] = [TREES[tree], []];
+  const toward = (f: Fighter) => { const far = Math.hypot(t.x - f.x, t.z - f.z); return { x: (t.x - f.x) / far, z: (t.z - f.z) / far }; };
+  let since = -1;
+  for (let i = 0; i < 150; i++) {
+    const f = state.fighters[0];
+    const way = toward(f);
+    const ready = i > 12 && f.x * way.x + f.z * way.z > 1; // on the side of the trunk that faces the other tree
+    if (since < 0 && ready) since = 0;
+    const r = step(state, [{ ...IDLE, ...way, swing: since < 0 || (hold && f.swing === tree), dash: since === dashAt }, IDLE]);
+    state = r.state; events.push(...r.events);
+    if (since >= 0) since++;
+    if (since === 70) break;
+  }
+  return { state, events, me: state.fighters[0] };
+}
+test('a dash in the middle of the flight catches the next tree', () => {
+  const { me, events } = chaining(6);
+  assert.ok(has(events, 'leap') && me.swing === 1 && me.chain === 1);
+  for (const x of [1.8, 2.4]) { // far from it or right next to it, the nearest tree ahead is the one you get
+    const s = duel('chimp', 'chimp', 8);
+    Object.assign(s.fighters[0], { x, z: 0.9, flung: true, dash: 15, dashX: 1, dashZ: 0, facing: RIGHT, y: 1, swingLast: 0 });
+    assert.equal(run(s, [{ ...IDLE, x: 1, dash: true, swing: true }, IDLE], 12).state.fighters[0].swing, 1);
+  }
+  assert.ok(!has(chaining(-1).events, 'leap'), 'not without a dash');
+  assert.ok(!has(chaining(SWING.fling + 3).events, 'leap'), 'too late');
+  const lazy = chaining(6, 1, false); // never takes hold again
+  assert.equal(lazy.events.filter((e) => e.type === 'swing').length, 1); // the first catch was before this began
+  assert.ok(lazy.me.swing < 0 && lazy.events.filter((e) => e.type === 'fling').length === 2, 'slips off after a moment');
+});
+test('a chain of trees is quicker and kicks harder, and has to end', () => {
+  const kick = (chain: number) => {
+    const s = duel('chimp', 'chimp', 1.2);
+    Object.assign(s.fighters[0], { flung: true, dash: 10, dashX: 1, dashZ: 0, chain });
+    return lost(run(s, [IDLE, IDLE], 8).state.fighters[1]);
+  };
+  assert.ok(kick(0) > 0 && Math.abs(kick(3) - kick(0) - 3 * LEAP.harder) < 0.01);
+  const far = (chain: number) => {
+    const s = swinging(20).state;
+    s.fighters[0].chain = chain;
+    const from = s.fighters[0].swingAngle;
+    return Math.abs(run(s, [{ ...IDLE, swing: true }, IDLE], 10).state.fighters[0].swingAngle - from);
+  };
+  assert.ok(far(3) > far(0) * 1.2);
+  const s = duel('chimp', 'chimp', 8);
+  const flying = { x: 1.2, z: 1.2, flung: true, dash: 15, dashX: 1, dashZ: 0, facing: RIGHT, y: 1, swingLast: 0 };
+  const leaps = (chain: number) => { Object.assign(s.fighters[0], flying, { chain }); return has(run(s, [{ ...IDLE, x: 1, dash: true }, IDLE], 1).events, 'leap'); };
+  assert.deepEqual([leaps(0), leaps(LEAP.most - 1), leaps(LEAP.most)], [true, true, false]);
+});
+test('an invisible chimp cannot be aimed at, and its first slap hurts more and gives it away', () => {
+  const hidden = (gap = 1.1) => run(duel('chimp', 'chimp', gap), [magic('special'), IDLE], 1).state;
+  const slapped = (s: BrawlState) => run(s, [HIT, IDLE], 40);
+  const plain = lost(slapped(duel('chimp', 'chimp', 1.1)).state.fighters[1]);
+  const first = slapped(hidden());
+  assert.ok(Math.abs(lost(first.state.fighters[1]) - plain * VEIL.backstab) < 0.01);
+  assert.ok(has(first.events, 'reveal') && first.state.fighters[0].veil === 0);
+  const second = first.state; // the next one is an ordinary slap again
+  Object.assign(second.fighters[1], { x: second.fighters[0].x + 1.1, z: second.fighters[0].z, health: 100 });
+  assert.ok(Math.abs(100 - slapped(second).state.fighters[1].health - plain) < 0.01);
+  const missed = run(hidden(6), [HIT, IDLE], 40).state; // a miss gives it away too, and wastes the surprise
+  assert.ok(missed.fighters[0].veil === 0);
+  for (const spell of ['zap', 'meteor', 'comet'] as const) {
+    const s = hidden(3);
+    const r = run(s, [IDLE, magic(spell, -RIGHT + 0.25)], 1).state;
+    assert.equal(r.fighters[0].stun, 0);
+    if (spell === 'meteor') assert.ok(Math.hypot(r.meteors[0].x - s.fighters[0].x, r.meteors[0].z - s.fighters[0].z) > 1);
+    if (spell === 'comet') assert.ok(Math.abs(Math.atan2(r.comets[0].vx, r.comets[0].vz) + RIGHT - 0.25) < 0.01, 'no help with aiming');
+  }
+  assert.ok(has(run(hidden(6), [magic('comet'), IDLE], 1).events, 'reveal'));
+  const over = run(hidden(6), [IDLE, IDLE], VEIL.ticks);
+  assert.equal(over.events.filter((e) => e.type === 'reveal').length, 1);
+  const bot = new Bot(1, makeRandom(2));
+  assert.ok(!bot.decide(hidden(2)).hit && !bot.decide(hidden(2)).spell, 'bots are fooled as well');
+});
+test('a hit knocks you off a tree, stunned', () => {
+  const zapped = (s: BrawlState) => run(s, [{ ...IDLE, swing: true }, { ...IDLE, spell: 'zap' }], 1);
+  const { state } = swinging(20);
+  Object.assign(state.fighters[1], { x: state.fighters[0].x + 2, z: state.fighters[0].z });
+  const { state: after, events } = zapped(state);
+  assert.ok(has(events, 'knocked') && after.fighters[0].swing < 0 && after.fighters[0].stun >= SWING.knocked - 1);
+  const s = duel('chimp', 'chimp', 2);
+  assert.ok(!has(zapped(s).events, 'knocked') && zapped(s).state.fighters[0].stun < SWING.knocked);
+  const { state: fell } = run(after, [IDLE, IDLE], 30);
+  assert.ok(fell.fighters[0].y === 0 && fell.fighters[0].stun > 0);
+});
+test('after two trees in a row you have to land for a while', () => {
+  const after = (chain: number) => { const s = swinging(20).state; s.fighters[0].chain = chain; return run(s, [IDLE, IDLE], 1).state.fighters[0].swingRest; };
+  assert.deepEqual([after(0), after(1)], [SWING.rest, LEAP.rest]);
+});
+
+test('a wall comes up where you draw it, but only near you', () => {
+  for (const [far, real] of [[1.5, 1.5], [2.5, 2.5], [9, WALL.range], [0.1, WALL.near]]) for (const aim of [0, 1, -2]) {
+    const { state } = run(duel('chimp', 'chimp', 8), [{ ...IDLE, spell: 'wall', aim, far }, IDLE], 1);
+    const middle = state.walls.slice(2, 4); // the two in the middle
+    const [x, z] = [(middle[0].x + middle[1].x) / 2 - OPEN.x, (middle[0].z + middle[1].z) / 2 - OPEN.z];
+    assert.ok(Math.abs(Math.hypot(x, z) - real) < 0.05 && Math.abs(Math.atan2(x, z) - aim) < 0.05, `${far} ${aim}: ${x} ${z}`);
+  }
+});
+test('the boulder stuns whoever is under its middle, and only shoves the others', () => {
+  const hit = (off: number) => { const s = duel('chimp', 'chimp', 4); s.meteors = [{ key: 1, x: s.fighters[1].x + off, z: s.fighters[1].z, left: 1, owner: 0 }]; return run(s, [IDLE, IDLE], 1).state.fighters[1]; };
+  assert.ok(hit(0.3).stun >= METEOR.stun && hit(1.4).stun > 0 && hit(1.4).stun < 40);
+  assert.ok(lost(hit(0.3)) === lost(hit(1.4)) && lost(hit(2.2)) === 0);
+});
+test('a dash ends on a tree if you are holding swing', () => {
+  const s = startBrawl(['chimp', 'chimp']);
+  Object.assign(s.fighters[0], { x: 3.2, z: 0.2, facing: -RIGHT });
+  const { state, events } = run(s, [{ ...IDLE, x: -1, dash: true, swing: true }, IDLE], 12);
+  assert.ok(has(events, 'swing') && state.fighters[0].swing >= 0);
+});
+
+test('coconuts fall now and then, by themselves', () => {
+  for (let i = 0; i < 60; i++) { const s = swinging(20).state; s.tick += i; assert.ok(!has(run(s, [IDLE, IDLE], 1).events, 'coconut'), 'letting go shakes nothing loose'); }
+  const times = (x: number) => {
+    let s = startBrawl(['chimp', 'chimp'], true);
+    s.fighters[0].x += x;
+    const list: number[] = [];
+    for (let i = 0; i < 180 * TICKS; i++) { const r = step(s, [IDLE, IDLE]); s = r.state; if (has(r.events, 'coconut')) list.push(s.tick); }
+    return list;
+  };
+  const [a, b] = [times(0), times(0.3)];
+  assert.deepEqual(a, times(0));
+  assert.notDeepEqual(a, b);
+  const gaps = a.slice(1).map((t, i) => (t - a[i]) / TICKS);
+  assert.ok(a.length >= 11 && a.length <= 20 && gaps.every((g) => g >= COCONUT.soonest && g <= COCONUT.latest) && Math.max(...gaps) > Math.min(...gaps) + 2, gaps.map((g) => g.toFixed(1)).join(' '));
+});
+
+test('a coconut lands near a tree and hurts whoever is under it', () => {
+  const start = swinging(20).state;
+  Object.assign(start, { tick: 900, nextCoconut: 901 });
+  const { state } = run(start, [IDLE, IDLE], 1);
   const c = state.coconuts[0];
-  const far = Math.hypot(c.x - TREES[0].x, c.z - TREES[0].z);
-  assert.ok(far > TREES[0].r + 0.3 && far < COCONUT.sniff + 1);
+  assert.ok(TREES.some((t) => { const far = Math.hypot(c.x - t.x, c.z - t.z); return far > t.r + 0.3 && far < COCONUT.sniff + 1; }));
   const land = (at: Partial<Fighter>) => {
     const s = structuredClone(state);
     Object.assign(s.fighters[1], at);
@@ -181,9 +323,13 @@ test('the star does something else for each monkey', () => {
   const over = run(tree, [magic('special'), { ...IDLE, swing: true }], POUND.ticks);
   const [g, c] = over.state.fighters;
   assert.ok(Math.hypot(g.x - c.x, g.z - c.z) < POUND.radius && has(over.events, 'stomp') && !has(over.events, 'hit'), 'swinging monkeys are above it');
-  assert.ok(star('gibbon').state.fighters[0].zoom > 0);
-  const far = (ticks: number, first: Input) => run(duel('gibbon', 'chimp', 9), [{ ...first, x: 1 }, IDLE], ticks).state.fighters[0].x - OPEN.x;
-  assert.ok(far(40, magic('special')) > far(40, IDLE) * 1.3);
+  const slapFrom = (gap: number, first: Input) => { // after the star, or after nothing
+    const s = run(duel('gibbon', 'chimp', gap), [first, IDLE], 5).state;
+    return lost(run(s, [HIT, IDLE], 40).state.fighters[1]);
+  };
+  assert.ok(slapFrom(2.5, magic('special')) > 0 && slapFrom(2.5, IDLE) === 0, 'long arms reach further');
+  assert.ok(Math.abs(slapFrom(1.2, magic('special')) - slapFrom(1.2, IDLE)) < 0.01, 'but hit no harder');
+  assert.equal(run(star('gibbon').state, [IDLE, IDLE], STRETCH.ticks).state.fighters[0].stretch, 0);
 
   for (const heavy of ['capuchin', 'chimp', 'gorilla'] as const) for (const gap of [1.5, 3, 4.2]) {
     const { fighters } = run(duel('orangutan', heavy, gap), [magic('special'), IDLE], 45).state;
@@ -192,13 +338,18 @@ test('the star does something else for each monkey', () => {
   }
   assert.ok(!has(star('orangutan', 4, { shield: 100 }, 40).events, 'hit'), 'a shield stops the vine');
 
-  const swapped = star('chimp').state.fighters;
-  assert.ok(Math.abs(swapped[0].x - OPEN.x - 4) < 0.1 && Math.abs(swapped[1].x - OPEN.x) < 0.1 && swapped[1].stun > 30);
-  const alone = star('chimp', 12);
+  assert.equal(star('chimp').state.fighters[0].veil, VEIL.ticks);
+  const alone = star('orangutan', 12);
   assert.ok(alone.events.some((e) => e.type === 'fizzle' && e.why === 'nobody') && alone.state.fighters[0].mana === 100);
 
   const balls = (s: BrawlState) => { let n = 0; for (let i = 0; i < 5; i++) { const r = run(s, [magic('comet', -RIGHT), IDLE], 20); n += r.events.filter((e) => e.type === 'cast').length; s = r.state; } return n; };
-  assert.deepEqual([balls(star('capuchin').state), balls(duel('capuchin', 'chimp', 4))], [5, 1]);
+  const mad = star('capuchin').state;
+  assert.deepEqual([balls(mad), balls(duel('capuchin', 'chimp', 4))], [5, 1]);
+  for (const other of ['zap', 'meteor', 'shield', 'wall', 'heal'] as const) {
+    const tried = run(mad, [magic(other), IDLE], 1);
+    assert.ok(!has(tried.events, 'cast') && tried.events.some((e) => e.type === 'fizzle' && e.why === 'frenzy'), `no ${other} in a frenzy`);
+  }
+  assert.ok(has(run(run(mad, [IDLE, IDLE], FRENZY.ticks).state, [magic('shield'), IDLE], 1).events, 'cast'), 'and then they come back');
 });
 
 /** Fighter 0 chases fighter 1, who only runs away, over an endless open field. How many slaps land before it gets away? */
@@ -235,7 +386,9 @@ test('spells cost mana, which comes back', () => {
   assert.ok(has(run(s, [magic('meteor'), IDLE], 1).events, 'fizzle'));
   const after = run(s, [magic('comet'), IDLE], 1).state;
   assert.ok(Math.abs(after.fighters[0].mana - (20 - SPELLS.comet.mana)) < 0.5);
-  assert.ok(run(after, [IDLE, IDLE], 60).state.fighters[0].mana > 10);
+  const back = (who: Species) => { const d = duel(who, 'chimp', 4); d.fighters[0].mana = 0; return run(d, [IDLE, IDLE], 60).state.fighters[0].mana; };
+  assert.ok(back('chimp') > 5);
+  for (const who of SPECIES_LIST) if (who !== 'capuchin') assert.ok(back('capuchin') > back(who) * 1.9, `a capuchin gets mana back much faster than a ${who}`);
 });
 
 test('the fire closes in and burns, except in practice', () => {

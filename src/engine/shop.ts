@@ -3,7 +3,7 @@
 export const ITEMS = { twig: 'Twigs', rock: 'Rocks', mushroom: 'Mushrooms', coconut: 'Coconuts', banana: 'Bananas' } as const;
 export type ItemName = keyof typeof ITEMS;
 export const ITEM_LIST = Object.keys(ITEMS) as ItemName[];
-/** What grows and lies around by itself. Coconuts only come from swinging, and bananas from ghosts. */
+/** What grows and lies around by itself. Coconuts fall out of the trees, and bananas come from ghosts. */
 export const WILD: ItemName[] = ['twig', 'rock', 'mushroom'];
 export type Bag = Record<ItemName, number>;
 export const POCKET = 5; // the most of one thing a monkey can carry

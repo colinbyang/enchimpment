@@ -249,8 +249,8 @@ kbd { font: inherit; color: var(--gold); }
 
 .pop { position: absolute; font-size: 1.1rem; color: #fff; white-space: nowrap; -webkit-text-stroke: 7px #120d0f; paint-order: stroke fill; animation: pop 0.8s steps(14) forwards; }
 .pop.small { font-size: 0.8rem; -webkit-text-stroke-width: 5px; }
-.pop.damage { font-size: 0.95rem; color: #ffd9f0; }
-.pop.damage.ow { color: #ff5a78; }
+.pop.damage { font-size: 0.95rem; } /* its color says what did it: HURT in main.ts */
+.pop.damage.ow { font-size: 1.25rem; }
 .pop.heal { font-size: 0.95rem; color: #7dff8a; }
 .pop.big { font-size: min(1.9rem, 5.6vw); color: var(--gold); }
 @keyframes pop { 0% { transform: translate(-50%, -50%) rotate(var(--tilt)) scale(0.4); } 18% { transform: translate(-50%, -80%) rotate(var(--tilt)) scale(1.2); } 70% { transform: translate(-50%, -100%) rotate(var(--tilt)); opacity: 1; } 100% { transform: translate(-50%, -130%) rotate(var(--tilt)); opacity: 0; } }

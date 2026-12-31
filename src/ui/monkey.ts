@@ -238,9 +238,22 @@ export class MonkeyModel {
     // Materials belong to one monkey each; only their textures are shared.
     for (const m of all) ((m as THREE.ShaderMaterial).uniforms.color.value as THREE.Color).multiplyScalar(on ? 2.4 : 1 / 2.4);
   }
+  /** Hard to see: only for whoever is invisible themselves, since nobody else sees them at all. */
+  veil(on: boolean) {
+    if (on === this.veiled) return;
+    this.veiled = on;
+    const all = new Set<THREE.ShaderMaterial>();
+    this.root.traverse((o) => { if (o instanceof THREE.Mesh) all.add(o.material as THREE.ShaderMaterial); });
+    for (const m of all) {
+      if (on) m.userData.solid = [m.uniforms.opacity.value, m.transparent];
+      [m.uniforms.opacity.value, m.transparent] = on ? [m.uniforms.opacity.value * 0.38, true] : m.userData.solid;
+    }
+  }
+  private veiled = false;
   /** Turns to coconut jelly: pale, glossy and a bit see-through. */
   private gel(on: boolean) {
     if (on === this.gelled) return;
+    this.veil(false);
     this.shine(false); // both change the colors, so they must be undone in order
     this.gelled = on;
     const all = new Set<THREE.Material>();
@@ -255,6 +268,7 @@ export class MonkeyModel {
   wobble(dx: number, dz: number, power: number) { this.bending.x += dx * power; this.bending.y += dz * power; }
   /** Turns see-through, for good. */
   haunt() {
+    this.veil(false);
     this.gel(false);
     this.shine(false);
     this.root.traverse((o) => {
@@ -551,6 +565,7 @@ export class MonkeyModel {
       grip = 20;
     }
     if (p.big) big.forEach((b, i) => { big[i] = b * 1.3; });
+    if (p.stretched) big.forEach((b, i) => { big[i] = b * 1.35; });
     return { big, grip };
   }
 }
@@ -562,5 +577,6 @@ export interface Pose {
   arm: number;       // which arm slaps
   reach: number;
   side: number;      // while swinging: 1 if the tree is on the left hand side of the model, -1 if on the other
+  stretched: boolean; // extra long arms
   fast: boolean; jelly: boolean; big: boolean; mog: boolean; mogged: boolean; dazed: boolean; jet: 'up' | 'aim' | 'drop' | null; // powerups
 }

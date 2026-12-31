@@ -53,7 +53,7 @@ test('walking over something picks it up, until the pocket is full', () => {
 
 test('a coconut that misses can be picked up, and one that hits is gone', () => {
   const s = customer({});
-  s.coconuts = [{ key: 1, x: 5, z: -1, left: COCONUT.ticks, owner: 0 }, { key: 2, x: -5, z: -1, left: COCONUT.ticks, owner: 0 }];
+  s.coconuts = [{ key: 1, x: 5, z: -1, left: COCONUT.ticks }, { key: 2, x: -5, z: -1, left: COCONUT.ticks }];
   const { state, foe } = run(s, IDLE, COCONUT.ticks + 1);
   assert.deepEqual(state.items.map((i) => [i.kind, i.x]), [['coconut', 5]]);
   assert.equal(lost(foe), COCONUT.damage);
@@ -142,15 +142,17 @@ test('a burger means bigger, harder slaps and less pain, but no magic', () => {
 
 test('coconuts mostly go for whoever is near the tree', () => {
   let close = 0;
-  for (let t = 0; t < 60; t++) {
+  let fell = 0;
+  for (let t = 0; t < 200; t++) {
     const s = customer({});
-    s.tick = t;
-    Object.assign(s.fighters[0], { swing: 0, swingFar: 1.9, swingAngle: 0, swingLeft: 1, x: 0, z: 1.9 });
+    s.tick = s.nextCoconut = 500 + t; // one is just about to fall
+    Object.assign(s.fighters[0], { out: true, x: 9 });
     Object.assign(s.fighters[1], { x: -3.4, z: 0 });
     const [c] = run(s, IDLE, 1).state.coconuts;
-    if (c && Math.hypot(c.x + 3.4, c.z) < COCONUT.radius) close++;
+    if (c) fell++;
+    if (c && Math.hypot(c.x + 3.4, c.z) < 0.75) close++;
   }
-  assert.ok(close > 30 && close < 58, String(close));
+  assert.ok(close > fell * 0.4 && close < fell * 0.95, `${close} of ${fell}`);
 });
 
 test('a black pill mogs everyone close by: they get slow and weak, and it wears off with distance', () => {

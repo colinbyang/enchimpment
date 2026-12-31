@@ -7,19 +7,19 @@ export interface Spell { name: string; shape: string; does: string; mana: number
 export const SPELLS = {
   comet:   { name: 'Fireball',   shape: 'Line',      does: 'Flies the way you drew it',       mana: 18, rest: 2.5, color: '#ffa03a' },
   zap:     { name: 'Lightning',  shape: 'Zigzag',    does: 'Stuns the nearest foe in sight',  mana: 30, rest: 6, color: '#ffef5a' },
-  meteor:  { name: 'Meteor',     shape: 'Triangle',  does: 'Smashes down on the nearest foe', mana: 40, rest: 8, color: '#ff5a3a' },
+  meteor:  { name: 'Meteor',     shape: 'Triangle',  does: 'A giant boulder. Its middle stuns', mana: 30, rest: 8, color: '#ff5a3a' },
   shield:  { name: 'Shield',     shape: 'Circle',    does: 'Blocks a hit, but fades fast',    mana: 25, rest: 10, color: '#5fd4ff' },
-  wall:    { name: 'Stone Wall', shape: 'V',         does: 'Instant cover in front of you',   mana: 20, rest: 7, color: '#c9c2b4' },
-  heal:    { name: 'Heal',       shape: 'Arrow up',  does: 'Brings back some health',         mana: 45, rest: 14, color: '#ff6ad5' },
+  wall:    { name: 'Stone Wall', shape: 'Arrow up',  does: 'Rises where you draw it, near you', mana: 20, rest: 7, color: '#c9c2b4' },
+  heal:    { name: 'Heal',       shape: 'V',         does: 'Brings back some health',         mana: 45, rest: 14, color: '#ff6ad5' },
   special: { name: 'Special',    shape: 'Star',      does: 'Every monkey has its own',        mana: 25, rest: 10, color: '#7dff8a' },
 } as const satisfies Record<string, Spell>;
 /** What the star does for each monkey. How strong they are is at the top of brawl.ts. */
 export const SPECIALS: Record<Species, { name: string; does: string }> = {
   gorilla:   { name: 'Ground Pound', does: 'Hops and stomps, stunning everyone close by' },
   orangutan: { name: 'Vine Yank',   does: 'Pulls in the nearest foe and tangles their feet' },
-  chimp:     { name: 'Switcheroo',  does: 'Swaps places with the nearest foe and stuns them' },
-  gibbon:    { name: 'Zoomies',     does: 'Run much faster for 5 seconds' },
-  capuchin:  { name: 'Fire Frenzy', does: 'For 6 seconds fireballs need no rest and cost half' },
+  chimp:     { name: 'Vanish',      does: 'Turns invisible. Your first slap hurts twice as much' },
+  gibbon:    { name: 'Long Arms',   does: 'Even longer arms for 7 seconds' },
+  capuchin:  { name: 'Fire Frenzy', does: 'For 6 seconds: only fireballs, but half price and no rest' },
 };
 export type SpellName = keyof typeof SPELLS;
 export const SPELL_LIST = Object.keys(SPELLS) as SpellName[];
@@ -147,7 +147,7 @@ export function recognize(raw: Point[]): SpellName | null {
     // One bend. Does it point up or down?
     const middle = (path[0].y + path[47].y) / 2;
     const tip = path.reduce((a, p) => (Math.abs(p.y - middle) > Math.abs(a - middle) ? p.y : a), middle);
-    return tip > middle ? 'wall' : 'heal';
+    return tip > middle ? 'heal' : 'wall';
   }
   return null;
 }
@@ -157,8 +157,8 @@ export function outline(spell: SpellName): Point[] {
   const points = (list: number[][]) => list.map(([x, y]) => ({ x, y }));
   switch (spell) {
     case 'comet': return points([[0.12, 0.85], [0.88, 0.15]]);
-    case 'wall': return points([[0.12, 0.15], [0.5, 0.88], [0.88, 0.15]]);
-    case 'heal': return points([[0.12, 0.85], [0.5, 0.12], [0.88, 0.85]]);
+    case 'heal': return points([[0.12, 0.15], [0.5, 0.88], [0.88, 0.15]]);
+    case 'wall': return points([[0.12, 0.85], [0.5, 0.12], [0.88, 0.85]]);
     case 'special': return Array.from({ length: 6 }, (_, i) => ({ x: 0.5 + Math.sin(i * Math.PI * 0.8 + Math.PI * 1.2) * 0.45, y: 0.53 - Math.cos(i * Math.PI * 0.8 + Math.PI * 1.2) * 0.45 }));
     case 'meteor': return points([[0.5, 0.12], [0.92, 0.85], [0.08, 0.85], [0.5, 0.12]]);
     case 'zap': return points([[0.2, 0.1], [0.8, 0.36], [0.2, 0.64], [0.8, 0.9]]);

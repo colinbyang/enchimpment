@@ -170,14 +170,14 @@ test('nonsense does no harm', () => {
   const ann = new Friend(room, 'a');
   ann.say({ t: 'start' });
   pass(room, [ann], 2500);
-  for (const junk of ['', 'null', '[]', '{"t":"in"}', '{"t":"in","list":[[1,2]]}', '{"t":"in","list":[[99,1e99,null,0,0,0,0]]}', '{"t":"card","card":null}', '{"t":"in","list":[[5,1e9,1e9,255,999,1e300,-4]]}']) room.hear(ann.id, junk, 2500);
+  for (const junk of ['', 'null', '[]', '{"t":"in"}', '{"t":"in","list":[[1,2]]}', '{"t":"in","list":[[99,1e99,null,0,0,0,0,0]]}', '{"t":"card","card":null}', '{"t":"in","list":[[5,1e9,1e9,255,5,1e300,1e300,-4]]}']) room.hear(ann.id, junk, 2500);
   pass(room, [ann], 500);
   assert.ok(room.state!.fighters.every((f) => Number.isFinite(f.x) && Number.isFinite(f.vx)));
-  assert.ok(Math.hypot(unpack([1, 50, 50, 0, 0, 0, 0])!.input.x, unpack([1, 50, 50, 0, 0, 0, 0])!.input.z) <= 1.0001); // nobody runs faster than the rest
+  assert.ok(Math.hypot(unpack([1, 50, 50, 0, 0, 0, 0, 0])!.input.x, unpack([1, 50, 50, 0, 0, 0, 0, 0])!.input.z) <= 1.0001); // nobody runs faster than the rest
   assert.deepEqual(cleanCard({ name: '  ', species: 'shark', hat: 7 }), { name: 'Monkey', species: 'chimp', hat: 'pointy' });
   assert.equal(cleanName('<img src="x">'), 'img src=x');
   assert.equal(cleanCode(' bcd-f '), 'BCDF');
-  const input: Input = { x: 0.6, z: -0.8, hit: true, swing: false, dash: true, spell: 'zap', aim: 1.25, buy: 'jelly' };
+  const input: Input = { x: 0.6, z: -0.8, hit: true, swing: false, dash: true, spell: 'zap', aim: 1.25, far: 1.5, buy: 'jelly' };
   assert.deepEqual(unpack(pack(7, input)), { seq: 7, input });
 });
 
@@ -186,4 +186,34 @@ test('a forgotten room closes', () => {
   const ann = new Friend(room, 'a');
   for (let t = 0; t < 16 * 60_000; t += 5000) { ann.live(10); room.hear(ann.id, '{"t":"ping"}', t); room.advance(t); }
   assert.ok(ann.closed);
+});
+
+test('chaining trees works on a slow line, and every catch is shown once', () => {
+  const random = makeRandom(4);
+  const room = new Room('BCDF', 0, random);
+  const lag = () => 70 + random() * 30;
+  const [ann, bob] = [new Friend(room, 'a', lag), new Friend(room, 'b', lag)];
+  pass(room, [ann, bob], 300);
+  ann.say({ t: 'bots', on: false }); ann.say({ t: 'start' });
+  pass(room, [ann, bob], 3000); // the countdown
+  Object.assign(room.state!.fighters[0], { x: 1.6, z: 0, vx: 0, vz: 0 });
+  Object.assign(room.state!.fighters[1], { x: -8, z: -8 });
+  pass(room, [ann, bob], 400);
+  ann.shown = [];
+  let [flying, stop] = [0, false];
+  ann.press = () => { // hold on until the next tree is on this side of the trunk, let go, dash, hold on again
+    const f = ann.predictor!.state.fighters[0];
+    const [x, z] = [4.2 - f.x, 1.2 - f.z];
+    const far = Math.hypot(x, z);
+    flying = f.flung ? flying + 1 : 0;
+    if (f.swing === 1) stop = true;
+    const wait = f.swing !== 0 || f.y < 0.7 || (f.x * x + f.z * z) / far < 0.9;
+    return { ...IDLE, x: x / far, z: z / far, swing: stop || (wait && !f.flung) || f.leap >= 0, dash: flying === 6 };
+  };
+  let caught = false;
+  pass(room, [ann, bob], 2500, () => (caught ||= room.state!.fighters[0].swing === 1 && room.state!.fighters[0].chain === 1));
+  assert.ok(caught, 'the room agrees');
+  pass(room, [ann, bob], 400);
+  const count = (type: BrawlEvent['type']) => ann.shown.filter((e) => e.type === type && 'id' in e && e.id === 0).length;
+  assert.deepEqual([count('leap'), count('swing')], [1, 2]);
 });
